@@ -1,0 +1,9 @@
+__pycache__/
+tools/clips/work/
+installer/add/
+installer/src/
+installer/build/
+installer/out/
+installer/log.txt
+installer/build_log.txt
+installer/state.json

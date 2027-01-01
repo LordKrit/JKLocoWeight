@@ -1,0 +1,32 @@
+/*
+===========================================================================
+Movie Duels weight mode: run start, run, stops, turns, crouch and jumps out of motion capture (31 Dec 2026).
+
+The clips lie behind the other frames of the _humanoid skeletons; ext_data/md_loco.bin says where, and how the
+body travels in each of them. While he stops or turns round in a run the clip moves him, so the standing foot
+stands. Without the file, or on a skeleton without the frames, everything is as before.
+
+  md_weight       how heavy (0 off, 1 normal, up to 3)
+  md_weightStop   0 short stops in the game, full ones in film mode (rmd_film); 1 always short; 2 always full
+  md_weightMoves  0 only the momentum, the game's own animations
+===========================================================================
+*/
+#pragma once
+
+struct gentity_s;
+struct centity_s;
+
+// movement (bg_pmove.c, PM_WalkMove)
+bool MD_Loco_Ground();                                                  // this step is ours: no friction, no acceleration of the game
+void MD_Loco_Move(const float* wishdir, float wishspeed);
+void MD_Loco_Update(gentity_s* ent);                                    // after every Pmove
+// animation (bg_panimate.c, PM_SetAnimFinal).  part: 0 legs, 1 upper body.  true: the clip of the weight mode stays on that part
+bool MD_Loco_Keeps(gentity_s* ent, int part, int anim);
+float MD_Loco_Pace(gentity_s* ent, int anim, float speed);              // a walk plays as fast as its steps go over the ground
+// drawing (cg_players.c)
+bool MD_Loco_BodyYaw(centity_s* cent, float* yaw);                      // turns round: the whole body stands at this yaw, nothing may bend it
+float MD_Loco_Twist(const centity_s* cent);                             // what is left of the trunk's turn against the legs
+bool MD_Loco_LegsYaw(const centity_s* cent, float* yaw);                // stops: the legs stay where he came from
+int MD_Loco_Steps(const centity_s* cent);                               // feet that came down since the last call: 1 left, 2 right
+bool MD_Loco_OwnsLegs(int ent_num);
+void MD_Loco_AddStep(gentity_s* ent, int foot);                         // md_feet.cpp: a foot came down

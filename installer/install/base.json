@@ -1,0 +1,10 @@
+{
+ "code/game/CMakeLists.txt": 3741235115,
+ "shared/cgame/cg_players.c": 2547633491,
+ "shared/game/bg_panimate.c": 1694180861,
+ "shared/game/bg_pmove.c": 415269263,
+ "code/game/md_modern.cpp": 3547108637,
+ "code/game/md_filmduel.cpp": 1790005618,
+ "shared/game/bg_public.h": 2595373020,
+ "shared/game/g_local.h": 1352426069
+}

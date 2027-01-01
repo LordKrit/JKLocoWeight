@@ -1,0 +1,214 @@
+diff --git a/code/game/CMakeLists.txt b/code/game/CMakeLists.txt
+index 078a2aa..9b4707e 100644
+--- a/code/game/CMakeLists.txt
++++ b/code/game/CMakeLists.txt
+@@ -90,6 +90,10 @@ set(SPGameGameFiles
+ 	"${SharedDir}/game/g_trigger.c"
+ 	"${SharedDir}/game/g_turret.c"
+ 	"${SharedDir}/game/g_usable.c"
++	"${SPDir}/game/md_loco.cpp"
++	"${SPDir}/game/md_loco.h"
++	"${SPDir}/game/md_feet.cpp"
++	"${SPDir}/game/md_feet.h"
+ 	"${SharedDir}/game/g_utils.c"
+ 	"${SharedDir}/game/g_weapon.c"
+ 	"${SPDir}/game/g_weaponLoad.cpp"
+diff --git a/shared/cgame/cg_players.c b/shared/cgame/cg_players.c
+index 171a8b4..38edbd0 100644
+--- a/shared/cgame/cg_players.c
++++ b/shared/cgame/cg_players.c
+@@ -28,6 +28,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
+ #include "cgame/cg_headers.h"
+ 
+ #include "cgame/cg_media.h"
++#include "md_loco.h"
++#include "md_feet.h"
+ #include "cgame/cg_holster.h"
+ #include "cgame/FxScheduler.h"
+ #include "game/ghoul2_shared.h"
+@@ -5433,6 +5435,10 @@ static void CG_PlayerAnimEventDo(centity_t * cent, animevent_t * anim_event)
+ 	}
+ break;
+ 	case AEV_FOOTSTEP:
++		if (MD_Loco_OwnsLegs(cent->currentState.number))
++		{
++			break; // weight mode: his feet come down at other moments (CG_G2PlayerAngles)
++		}
+ 		CG_PlayerFootsteps(cent, static_cast<footstepType_t>(anim_event->eventData[AED_FOOTSTEP_TYPE]));
+ 		break;
+ 	case AEV_EFFECT:
+@@ -10464,6 +10470,41 @@ static void CG_G2PlayerAngles(centity_t * cent, vec3_t legs[], vec3_t angles)
+ 		AnglesToAxis(angles, legs);
+ 		return;
+ 	}
++	// weight mode (md_loco.cpp): a turn in the run or on the spot is a clip of the whole body, nothing may bend it
++	if (cent->gent && cent->gent->client)
++	{
++		const int steps = MD_Loco_Steps(cent);
++		if (steps & 1)
++		{
++			CG_PlayerFootsteps(cent, FOOTSTEP_L);
++		}
++		if (steps & 2)
++		{
++			CG_PlayerFootsteps(cent, FOOTSTEP_R);
++		}
++		float body_yaw = 0.0f;
++		if (MD_Loco_BodyYaw(cent, &body_yaw))
++		{
++			VectorSet(angles, 0.0f, body_yaw, 0.0f);
++			const float twist = MD_Loco_Twist(cent);
++			const vec3_t third = { 0.0f, twist / 3.0f, 0.0f };
++			for (const int bone : { cent->gent->craniumBone, cent->gent->cervicalBone })
++			{
++				BG_G2SetBoneAngles(cent, bone, vec3_origin, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y, NEGATIVE_Z, cgs.model_draw);
++			}
++			for (const int bone : { cent->gent->thoracicBone, cent->gent->upperLumbarBone, cent->gent->lowerLumbarBone })
++			{
++				BG_G2SetBoneAngles(cent, bone, third, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y, NEGATIVE_Z, cgs.model_draw);
++			}
++			cent->pe.torso.pitchAngle = 0;
++			cent->pe.torso.yawAngle = body_yaw;
++			cent->pe.legs.pitchAngle = 0;
++			cent->pe.legs.yawAngle = body_yaw;
++			cent->gent->client->renderInfo.legsYaw = body_yaw;
++			AnglesToAxis(angles, legs);
++			return;
++		}
++	}
+ 	// Dead entity
+ 	if (cent->gent && G_JoltRagged(cent->gent))
+ 	{
+@@ -10589,7 +10630,8 @@ static void CG_G2PlayerAngles(centity_t * cent, vec3_t legs[], vec3_t angles)
+ 
+ 		// DH 2026-12-02 - turn in place: standing still the legs stay where they stand while he looks round, and step
+ 		// round with a turn clip when the view is far enough off them (CG_TurnInPlace)
+-		const qboolean turn_in_place = cent->gent->client->NPC_class != CLASS_ATST ? CG_TurnInPlace(cent, &angles[YAW]) : qfalse;
++		const qboolean turn_in_place = MD_Loco_LegsYaw(cent, &angles[YAW]) ? qtrue // weight mode: he comes to a stop, the legs stay in the way he came
++			: cent->gent->client->NPC_class != CLASS_ATST ? CG_TurnInPlace(cent, &angles[YAW]) : qfalse;
+ 
+ 		VectorCopy(cent->lerpAngles, view_angles);
+ 		view_angles[YAW] = view_angles[ROLL] = 0;
+@@ -39026,6 +39068,7 @@ if (tr.fraction < 1.0f || Q_flrand(0.0f, 1.0f) > 0.94f || always_do)
+ 					CG_G2PlayerAngles(cent, ent.axis, tempAngles);
+ 					//Deal with facial expressions
+ 					CG_G2PlayerHeadAnims(cent);
++					MD_Feet_Pose(cent, ent.axis, cent->lerpOrigin); // weight mode: standing feet stand, steps in strikes, lean (md_feet.cpp)
+ 					{
+ 						// a ragdoll of the physics world (g_ragphys.cpp, DH 2026-12-11): its bones are turned as its parts lie now,
+ 						// and the model is drawn where its pelvis is on the hips part
+diff --git a/shared/game/bg_panimate.c b/shared/game/bg_panimate.c
+index 52cd0b2..5e8da18 100644
+--- a/shared/game/bg_panimate.c
++++ b/shared/game/bg_panimate.c
+@@ -8314,6 +8314,8 @@ extern qboolean BG_LedgeSetClimbAnim(int anim);
+ extern int BG_LedgeSetBlend(int old_anim, int new_anim);
+ extern float BG_LedgeAnimSpeed(const gentity_t * gent, int anim);
+ 
++extern bool MD_Loco_Keeps(gentity_t* ent, int part, int anim); // md_loco.cpp
++extern float MD_Loco_Pace(gentity_t* ent, int anim, float speed);
+ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 	const int set_anim_parts, int anim, const int set_anim_flags,
+ 	int* torso_anim_timer, int* legs_anim_timer,
+@@ -8555,6 +8557,8 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 		}
+ 	}
+ 
++	animSpeed = MD_Loco_Pace(gent, anim, animSpeed); // weight mode: a walk steps as fast as he goes (md_loco.cpp)
++
+ 	// GET VALUES FOR EXISTING BODY ANIMATION
+ 	//==========================================
+ 	float body_speed = 0.0f;
+@@ -8789,6 +8793,8 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 			animSpeed *= gent->client->ps.forceUpperAnimSpeed;
+ 		}
+ 
++		if (!MD_Loco_Keeps(gent, 1, anim)) // weight mode: its clip stays on this half (md_loco.cpp)
++		{
+ 		gi.G2API_SetAnimIndex(&gent->ghoul2[gent->playerModel],
+ 			G_AnimGLAOffset(gent->client->clientInfo.animFileIndex, cur_anim.glaIndex)); // item 355
+ 		if (!(tors_on_anim_now && !anim_restart) && anim_flags & BONE_ANIM_BLEND && blend_ent >= 0 && blend_ent < MAX_GENTITIES)
+@@ -8816,6 +8822,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 				anim_current,
+ 				blend_time);
+ 		}
++		}
+ 
+ 		anim_current = old_anim_current;
+ 
+@@ -8888,6 +8895,8 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 			animSpeed *= gent->client->ps.forceLowerAnimSpeed;
+ 		}
+ 
++		if (!MD_Loco_Keeps(gent, 0, anim)) // weight mode
++		{
+ 		gi.G2API_SetAnimIndex(&gent->ghoul2[gent->playerModel],
+ 			G_AnimGLAOffset(gent->client->clientInfo.animFileIndex, cur_anim.glaIndex)); // item 355
+ 		if (!(body_on_anim_now && !anim_restart) && anim_flags & BONE_ANIM_BLEND && blend_ent >= 0 && blend_ent < MAX_GENTITIES)
+@@ -8902,6 +8911,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 			actual_time,
+ 			anim_current,
+ 			blend_time);
++		}
+ 
+ 		// If This Animation Is To Be Locked And Held, Calculate The Duration And Set The Timer
+ 		//--------------------------------------------------------------------------------------
+diff --git a/shared/game/bg_pmove.c b/shared/game/bg_pmove.c
+index 6f6a186..7cbae97 100644
+--- a/shared/game/bg_pmove.c
++++ b/shared/game/bg_pmove.c
+@@ -51,6 +51,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
+ #include "game/anims.h"
+ #include "cgame/cg_local.h"	// yeah I know this is naughty, but we're shipping soon...
+ #include "game/wp_saber.h"
++#include "md_loco.h"
+ #include "game/g_vehicles.h"
+ #include <qcommon/q_color.h>
+ #include "game/hitlocs.h"
+@@ -8419,9 +8420,11 @@ static void PM_JetpackBrake(void)
+ 											}
+ 										}
+ 									}
++									const bool md_loco_ground = !slide && MD_Loco_Ground(); // weight mode: momentum and clips move him (md_loco.cpp)
+ 									if (!slide)
+ 									{
+-										PM_Friction();
++										if (!md_loco_ground)
++											PM_Friction();
+ 									}
+ #else
+ 										if (pm->watertype & CONTENTS_LADDER)
+@@ -8707,6 +8710,13 @@ static void PM_JetpackBrake(void)
+ 										//===================================================
+ 									}
+ 
++									#ifdef SP_GAME
++									if (md_loco_ground)
++									{
++										MD_Loco_Move(wishdir, wishspeed);
++									}
++									else
++#endif
+ 									PM_Accelerate(wishdir, wishspeed, accelerate);
+ 
+ #ifdef SP_GAME
+@@ -57096,6 +57106,9 @@ static void PM_JetpackBrake(void)
+ 													pm_pmoveDepth++;
+ 													Pmove_Internal(pmove);
+ 													pm_pmoveDepth--;
++#ifdef SP_GAME
++													MD_Loco_Update(pmove->gent); // weight mode
++#endif
+ 													return;
+ 												}
+ 
+@@ -57108,6 +57121,9 @@ static void PM_JetpackBrake(void)
+ 
+ 												pm = outerPm;
+ 												pml = outerPml;
++#ifdef SP_GAME
++												MD_Loco_Update(pmove->gent);
++#endif
+ 											}
+ 
+ #ifndef SP_GAME
