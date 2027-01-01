@@ -1,0 +1,7 @@
+// bal gla dir sets : at the end of a move that ends in a stand: where the middle of the feet is beside the hips, and how far the feet are apart sideways; before, after
+#include "legfix.h"
+#include <map>
+int main(int ac,char**av){Rig R;if(!R.load(av[1]))return 1;std::map<std::string,std::array<double,4>>T;std::string a=av[3];size_t p;std::vector<std::string>sets;while((p=a.find(','))!=a.npos){sets.push_back(a.substr(0,p));a=a.substr(p+1);}sets.push_back(a);
+ for(auto&set:sets){FILE*f=fopen((std::string(av[2])+"/"+set+".loco").c_str(),"rb");if(!f)continue;auto i4=[&]{int v;if(fread(&v,4,1,f)!=1)exit(3);return v;};int G=i4();for(int g=0;g<G;g++){char nm[16];int m[4];if(fread(nm,16,1,f)!=1)return 3;i4();int N=i4();if(fread(m,4,4,f)!=4)return 3;std::vector<float>c[3];for(auto&v:c){v.resize(N);if(fread(v.data(),4,N,f)!=(size_t)N)return 3;}std::vector<Fr>F(N),O;if(fread(F.data(),sizeof(Fr),N,f)!=(size_t)N)return 3;std::string n=nm;if(n.find("stop")==n.npos&&n.find("har")==n.npos&&n.find("hl")==n.npos&&n.find("hd")==n.npos)continue;O=F;legfix(R,set,nm,F,{c[0],c[1],c[2]},m);int e=std::min(N-3,n[0]=='h'&&n[1]!='a'?m[2]:m[1]+19);
+  auto&t=T[n];if(!t[3])t={0,0,99,99};for(int q=0;q<2;q++){Fr&r=(q?F:O)[e];V l=R.J(r,LA),x=R.J(r,RA),h=R.J(r,PEL);double mid=(l.x+x.x)/2-h.x;if(fabs(mid)>fabs(t[q]))t[q]=mid;t[2+q]=std::min(t[2+q],l.x-x.x);}}fclose(f);}
+ printf("          off the middle    narrowest stand\n");for(auto&[n,v]:T)printf("%-9s %5.1f %5.1f      %5.1f %5.1f\n",n.c_str(),v[0],v[1],v[2],v[3]);}

@@ -680,6 +680,7 @@ bool MD_Loco_Arrives(gentity_t* e, MD_Arrival* a)
 	const Clip& c = s.set->c[s.clip]; const int last = EndFrame(s);
 	const float h0 = s.state == S_LAND ? static_cast<float>(c.m[1]) : s.in_f, h1 = s.state == S_LAND ? static_cast<float>(last) : static_cast<float>(c.m[1] + 4);
 	float u = h1 > h0 + 1 ? (s.f - h0) / (h1 - h0) : 1; u = u < 0 ? 0 : u > 1 ? 1 : u; a->hips = u * u * (3 - 2 * u);
+	a->still = s.f >= h1; for (int i = static_cast<int>(s.f); i <= last && a->still; i++) if (i >= 0 && c.f[i].down != 3) a->still = false;
 	for (int k = 0; k < 2; k++)
 	{// a foot goes there while it is in the air: who stands on it stays where he stands
 		float all = 0, made = 0;
@@ -688,6 +689,7 @@ bool MD_Loco_Arrives(gentity_t* e, MD_Arrival* a)
 	}
 	return true;
 }
+int MD_Loco_Down(const int n) { return MD_Loco_OwnsLegs(n) && st_[n].state != S_AIR ? st_[n].down : 0; }
 bool MD_Loco_OwnsLegs(const int n) { return n >= 0 && n < MAX_GENTITIES && st_[n].state != NONE && st_[n].own[0]; }
 
 // ---------------------------------------------------------------------------

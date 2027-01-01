@@ -17,7 +17,7 @@ inline double lf_soft(double x,double lo,double hi,double k=6){if(x>hi-k){double
 inline double lf_wrap(double a){return remainder(a,360.);}
 inline void legfix(const Rig&R,const std::string&set,const std::string&n,std::vector<Fr>&F,LegCurve cu,const int*m){
  const int N=F.size();if(N<4)return;auto is=[&](const char*w){return n.rfind(w,0)==0;};
- if(is("roll"))return;const bool only=is("run")||is("fast")||n=="walk"||is("piv")||is("turn")||is("cwalk")||is("cdown")||is("cup");   // these keep their hips, steps and knees, only the soles are put right
+ const bool rolls=is("roll"),only=rolls||is("run")||is("fast")||n=="walk"||is("piv")||is("turn")||is("cwalk")||is("cdown")||is("cup");   // these keep their hips, steps and knees, only the soles are put right
  const bool from=is("start")||is("wstart")||is("sstart")||is("bstart")||is("jump")||is("hjump"),to=is("stop")||is("hard")||is("wstop")||is("sstop")||is("bstop")||is("jump")||is("hland")||is("hdeep"),air=is("jump")||is("leap")||is("hjump");
  const int way=is("sstartl")||is("sstopl")||is("srevl")?1:is("sstartr")||is("sstopr")||is("srevr")?-1:0;
  auto yaw=[&](Q q){V f=q*V{1,0,0};return atan2(f.y,f.x)/DEG;};   // by the side axis: toes that hang down have no direction of their own
@@ -42,24 +42,31 @@ inline void legfix(const Rig&R,const std::string&set,const std::string&n,std::ve
    double edge=only?0:1;if(from)edge=std::min(edge,i/4.);double y2=y+(lf_soft(y,lo,hi)-y)*cl(edge);t.yaw=y2;}
   if(only)continue;
   // not wider than he can stand on
-  V v=T[0][i].p-T[1][i].p;double ww=v.x,mx=(way?23:19);{double w=own(i);V s=(from&&i<N/2)?R.J(O[0],LA)-R.J(O[0],RA):R.J(O[N-1],LA)-R.J(O[N-1],RA);mx=std::max(mx,fabs(s.x)*w);}
-  if(ww>mx){double k=mx+(ww-mx)*.3;V c0=(R.J(f,LF)+R.J(f,RF))*.5;double L=T[0][i].p.x-c0.x,Q_=c0.x-T[1][i].p.x,e=ww-k;double a=cl((L-mx*.5)/(ww-mx+1e-6),0,1);T[0][i].p.x-=e*a;T[1][i].p.x+=e*(1-a);(void)Q_;}
+  V v=T[0][i].p-T[1][i].p;double ww=v.x,mx=(way?21:19);{double w=own(i);V s=(from&&i<N/2)?R.J(O[0],LA)-R.J(O[0],RA):R.J(O[N-1],LA)-R.J(O[N-1],RA);mx=std::max(mx,fabs(s.x)*w);}
+  if(ww>mx){double k=mx+(ww-mx)*(way?.2:.3);V c0=(R.J(f,LF)+R.J(f,RF))*.5;double L=T[0][i].p.x-c0.x,Q_=c0.x-T[1][i].p.x,e=ww-k;double a=cl((L-mx*.5)/(ww-mx+1e-6),0,1);T[0][i].p.x-=e*a;T[1][i].p.x+=e*(1-a);(void)Q_;}
  }
  // a foot that stands gets one place and one direction in the world
  auto W=[&](int i,V p){double a=cu.yw[i]*DEG,f=-p.y;return V{cu.sd[i]+p.x*cos(a)+f*sin(a),cu.fw[i]-p.x*sin(a)+f*cos(a),p.z};};
  auto B=[&](int i,V w){double a=cu.yw[i]*DEG,x=w.x-cu.sd[i],f=w.y-cu.fw[i];return V{x*cos(a)-f*sin(a),-(x*sin(a)+f*cos(a)),w.z};};
  const Sole&SO=sole(R);
+ std::vector<double>flat_[2];for(auto&q:flat_)q.assign(N,0);
+ // somebody who does not run or jump always stands on a foot: where the clip names none, it is the one that is low and hardly moves
+ if(!air&&!rolls&&!is("run")&&!is("fast")){std::vector<double>v[2];for(int s=0;s<2;s++){v[s].resize(N);auto b=[&](int j){const Foot&t=T[s][j];return W(j,t.p+(t.q*SO.FL[s])*SO.ball);};for(int j=0;j<N;j++){V q=b(std::min(N-1,j+1))-b(std::max(0,j-1));v[s][j]=hypot(q.x,q.y)/(std::min(N-1,j+1)-std::max(0,j-1));}}
+  // and a foot that has stopped and is nearly down stands as well (captures end with it a little in the air)
+  for(int s=0;s<2;s++)for(int j=0;j<N;){auto q=[&](int i){double low=T[s][i].p.z+sole_low(SO,s,T[s][i].q)-FLOOR;return v[s][i]<.45&&low<2.4;};if(!q(j)){j++;continue;}int e=j;while(e<N&&q(e))e++;if(e-j>=3)for(int i=j;i<e;i++)T[s][i].c=true;if(e-j>=5)for(int i=j;i<e;i++)flat_[s][i]=ss((i-j+1)/7.)*(e>=N?1:ss((e-i)/5.));j=e;}   // and its heel comes down
+  for(int j=0;j<N;j++)if(!T[0][j].c&&!T[1][j].c){double b=1e9;int k=-1;for(int s=0;s<2;s++){double low=T[s][j].p.z+sole_low(SO,s,T[s][j].q)-FLOOR,x=std::max(0.,low)+v[s][j]-(j&&T[s][j-1].c?.6:0);if(low<1.6&&v[s][j]<2.6&&x<b){b=x;k=s;}}if(k>=0)T[k][j].c=true;}}
  for(int i=0;i<N;i++){double edge=1;
   // the sole: flat on the floor, toes up at most a little when the heel lands
   for(int s=0;s<2;s++){Foot&t=T[s][i];Q q=ax({0,0,1},(t.yaw-yaw(t.q))*DEG)*t.q;Q fl=SO.FL[s];V fd=(q*fl)*V{0,-1,0},lf=(q*fl)*V{1,0,0};double pit=asin(cl(fd.z,-1,1))/DEG,rol=asin(cl(lf.z,-1,1))/DEG;double z=t.p.z-FLOOR,low=1-ss((z-5)/5.);
-   double pu=t.c?3:mixd(40,14,low),pd=-80,rl=t.c?1.5:mixd(12,3,low);double p2=lf_soft(pit,pd,pu,4),r2=lf_soft(rol,-rl,rl,rl*.7);V ya=ax({0,0,1},t.yaw*DEG)*V{1,0,0},xa=ax({0,0,1},t.yaw*DEG)*V{0,-1,0};
+   double pu=t.c?3:mixd(40,14,low),pd=mixd(-80,-3,flat_[s][i]),rl=t.c?1.5:mixd(12,3,low);double p2=lf_soft(pit,pd,pu,4),r2=lf_soft(rol,-rl,rl,rl*.7);V ya=ax({0,0,1},t.yaw*DEG)*V{1,0,0},xa=ax({0,0,1},t.yaw*DEG)*V{0,-1,0};
    q=ax(ya,(p2-pit)*DEG*-1)*q;{V f2=(q*fl)*V{0,-1,0};double chk=asin(cl(f2.z,-1,1))/DEG;if(fabs(chk-p2)>fabs(pit-p2)+.5)q=ax(ya,(p2-pit)*DEG*2)*q;}
+   rol=asin(cl(((q*fl)*V{1,0,0}).z,-1,1))/DEG;r2=lf_soft(rol,-rl,rl,rl*.7);
    {Q a=ax(xa,(r2-rol)*DEG),b=ax(xa,-(r2-rol)*DEG);auto ro=[&](Q g){return asin(cl((((g*q)*fl)*V{1,0,0}).z,-1,1))/DEG;};q=fabs(ro(a)-r2)<fabs(ro(b)-r2)?a*q:b*q;}
-   Q was=t.q;t.q=slerp(t.q,q,edge);{Q g=was*fl,h=t.q*fl;double u=ss(((g*SO.ball).z-(g*SO.heel).z)/2.+.5);V a=SO.heel*u+SO.ball*(1-u);t.p=t.p+(g*a-h*a);}
+   Q was=t.q;if(rolls){edge=ss((((t.q*fl)*V{0,0,1}).z-.6)/.25);}t.q=slerp(t.q,q,edge);{Q g=was*fl,h=t.q*fl;double u=ss(((g*SO.ball).z-(g*SO.heel).z)/2.+.5);V a=SO.heel*u+SO.ball*(1-u);t.p=t.p+(g*a-h*a);}
    t.yaw=yaw(t.q);}
  }
  // a step to the side: the foot left behind comes off the floor before he does the splits
- if(way&&!only)for(int s=0;s<2;s++)for(int i=0;i<N;){if(!T[s][i].c){i++;continue;}int e=i;while(e<N&&T[s][e].c)e++;V at=W(i,T[s][i].p);for(int j=i;j<e;j++){V p=B(j,at);double x=s?T[0][j].p.x-p.x:p.x-T[1][j].p.x;if(x>28&&e<N){for(int q=j;q<e;q++){T[s][q].c=false;T[s][q].p.z+=1.3*ss((q-j+1)/3.);}break;}}i=e;}
+ if(is("sstart"))for(int s=way>0?1:0;s<(way>0?2:1);s++)for(int i=0;i<N;){if(!T[s][i].c){i++;continue;}int e=i;while(e<N&&T[s][e].c)e++;V at=W(i,T[s][i].p);for(int j=i;j<e;j++){V p=B(j,at);double x=s?T[0][j].p.x-p.x:p.x-T[1][j].p.x;if(x>24&&e<N&&T[1-s][j].c){for(int q=j;q<e;q++){T[s][q].c=false;T[s][q].p.z+=1.3*ss((q-j+1)/3.);}break;}}i=e;}
  auto ballp=[&](int s,int j){const Foot&t=T[s][j];return t.p+(t.q*SO.FL[s])*SO.ball;};
  for(int pass=only?4:0;pass<4;pass++){
  // and not one behind the other leg, unless he walks sideways with crossing legs
@@ -67,14 +74,26 @@ inline void legfix(const Rig&R,const std::string&set,const std::string&n,std::ve
   if(s<want){double e=want-s,a=T[0][i].c==T[1][i].c?.5:T[0][i].c?.2:.8;T[0][i].p.x+=e*a;T[1][i].p.x-=e*(1-a);}}
  for(int s=0;s<2;s++){std::vector<V>o(N);std::vector<double>oy(N);std::vector<char>k(N);int i=0;
   while(i<N){if(!T[s][i].c){i++;continue;}int e=i;while(e<N&&T[s][e].c)e++;V a{};double ya=0,w=0;
-   for(int j=i;j<e;j++){double u=1;if(to&&e==N)u=j>=N-3?50:.2;if(from&&i==0)u=j<3?50:.2;V q=W(j,ballp(s,j));a=a+q*u;ya+=(T[s][j].yaw+cu.yw[j])*u;w+=u;}a=a*(1/w);ya/=w;
+   for(int j=i;j<e;j++){double u=1;if(to&&e==N)u=j>=N-3?50:.2;if(from&&i==0)u=j<3?50:.2;V q=W(j,ballp(s,j));a=a+q*u;ya+=(T[s][j].yaw+cu.yw[j])*u;w+=u;}a=a*(1/w);ya/=w;if(way){double big=0;for(int j=i;j<e;j++){V q=B(j,a),z=ballp(1-s,j);big=std::max(big,s?z.x-q.x:q.x-z.x);}if(big>28)a.x+=(s?1:-1)*(big-28)*.8;}   // braced, not in the splits
+   if(way&&to&&e==N){double of=B(N-1,a).x-(R.J(F[N-1],LF).x+R.J(F[N-1],RF).x)*.5,y=cu.yw[N-1]*DEG,sgn=s?-1:1,o2=sgn*std::clamp(sgn*of,5.,8.5)-of;a.x+=o2*cos(y);a.y-=o2*sin(y);}   // and in the end he stands over both feet
+   
    for(int j=i;j<e;j++){V q=W(j,ballp(s,j));o[j]={a.x-q.x,a.y-q.y,0};oy[j]=ya-(T[s][j].yaw+cu.yw[j]);k[j]=1;}i=e;}
   // between two stands the difference runs over
   int p=-1;for(int j=0;j<=N;j++)if(j==N||k[j]){int a=p,b=j;for(int q=a+1;q<b;q++){if(a<0&&b>=N)break;double u=a<0?1:b>=N?0:ss((q-a)/(double)(b-a));V oa=a<0?o[b]:o[a],ob=b>=N?o[a]:o[b];double ya=a<0?oy[b]:oy[a],yb=b>=N?oy[a]:oy[b];if(a<0){double z=ss((q+1)/(double)(b+1));oa={};ya=0;u=z;}if(b>=N){double z=ss((q-a)/(double)(N-a));ob={};yb=0;u=z;}o[q]=mix(oa,ob,u);oy[q]=ya+(yb-ya)*u;}p=j;}
   for(int j=0;j<N;j++){Foot&t=T[s][j];V b=B(j,W(j,ballp(s,j))+o[j]);t.q=nq(ax({0,0,1},oy[j]*DEG)*t.q);t.yaw+=oy[j];t.p=b-(t.q*SO.FL[s])*SO.ball;}}
  }
- for(int i=0;i<N;i++){Fr&f=F[i];double w=own(i);double edge=1;if(from)edge=std::min(edge,i/3.);edge=cl(edge);
-  for(int s=0;s<2;s++){Foot&t=T[s][i];double low=t.p.z+sole_low(SO,s,t.q)-FLOOR,z=low<0?-low:t.c?-std::min(low,1.5):0;t.p.z+=z;}
+ // a foot on its way is off the floor: the further from where it stood and where it will stand, the higher. (It came down early and was dragged the last tenth of a second)
+ if(!only&&!air)for(int s=0;s<2;s++){std::vector<double>up(N,0);auto wb=[&](int j){return W(j,ballp(s,j));};
+  for(int a=0;a<N;){if(T[s][a].c){a++;continue;}int b=a;while(b<N&&!T[s][b].c)b++;
+    // it slows down before it lands
+    if(b<N)for(int n=1;n<=2&&b-n>=a;n++){V q=wb(b-n)-wb(b);q.z=0;double d=len(q),m=n==1?4:12;if(d>m){V g=wb(b-n)-q*(1-m/d);g=B(b-n,g)-ballp(s,b-n);T[s][b-n].p.x+=g.x;T[s][b-n].p.y+=g.y;}}
+    for(int j=a;j<b;j++){double d=1e9;if(a>0){V q=wb(j)-wb(a-1);d=std::min(d,hypot(q.x,q.y));}if(b<N){V q=wb(j)-wb(b);d=std::min(d,hypot(q.x,q.y));}if(d>1e8)d=0;double want=std::min(1.9,.3*d),low=T[s][j].p.z+sole_low(SO,s,T[s][j].q)-FLOOR;up[j]=std::max(0.,want-low);}a=b;}
+  for(int j=0;j<N;j++)if(!T[s][j].c){double x=0,w=0;for(int k=-2;k<=2;k++){int q=std::clamp(j+k,0,N-1);double e=exp(-.5*k*k);x+=up[q]*e;w+=e;}T[s][j].p.z+=std::max(x/w,up[j]*.7);}}
+ // the side steps were captured from people who crouch for a ball: he stands taller, as far as both legs allow
+ std::vector<double>tall(N,0);if(way){std::vector<double>h(N);for(int i=0;i<N;i++){double m=5;for(int s=0;s<2;s++){V H=R.J(F[i],s?RF:LF),D=T[s][i].p-H;double L=(R.fem+R.tib)*.955,xy=hypot(D.x,D.y);m=std::min(m,(xy<L?sqrt(L*L-xy*xy):0)+D.z);}h[i]=std::max(0.,m);}
+  std::vector<double>g(N);for(int i=0;i<N;i++){g[i]=1e9;for(int k=-3;k<=3;k++)g[i]=std::min(g[i],h[std::clamp(i+k,0,N-1)]);}for(int i=0;i<N;i++){double x=0,w=0;for(int k=-6;k<=6;k++){double e=exp(-.5*k*k/6.);x+=g[std::clamp(i+k,0,N-1)]*e;w+=e;}tall[i]=x/w;}}
+ for(int i=0;i<N;i++){Fr&f=F[i];double w=own(i);double edge=1;if(from)edge=std::min(edge,i/3.);edge=cl(edge);if(tall[i]>0)R.moveall(f,{0,0,tall[i]});
+  for(int s=0;s<2;s++){Foot&t=T[s][i];double low=t.p.z+sole_low(SO,s,t.q)-FLOOR,z=low<0?-low:t.c?-std::min(low,4.):0;t.p.z+=z;}
   // long legs: the hips come down, not the foot off its place
   double down=0;for(int s=0;s<2;s++){V H=R.J(f,s?RF:LF);double L=(R.fem+R.tib)*.985,D=len(T[s][i].p-H);if(D>L){V q=T[s][i].p-H;double xy=hypot(q.x,q.y);double zz=xy<L?sqrt(L*L-xy*xy):0;down=std::max(down,std::min(5.,-q.z-zz));}}
   if(down>0&&(T[0][i].c||T[1][i].c))R.moveall(f,{0,0,-down});

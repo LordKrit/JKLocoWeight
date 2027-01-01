@@ -116,3 +116,8 @@ In `_humanoid` a foot that lies flat is rolled 17 degrees against the base pose,
 4. A foot only changes its place while it is in the air.
 
 Checks: `tools/clips/soles.cpp` (clips), `tests/soles_level.py` (the game).
+
+### Second pass over the feet
+- Clips (`legfix.h`): a foot on its way is lifted, the further from both its stands the higher; it slows down before it lands; a foot that has stopped stands flat with its heel down; somebody who does not run or jump always has a foot on the floor; side steps are taller and at most 28 units wide; in the end he stands over both feet.
+- Game (`md_feet.cpp`): a foot that stands in our clip is held to its spot in the world by its ball, up to 9 units off the clip, and lets go little by little; no point of the sole goes below the floor, also while two moves blend; one small step when he has stopped and a foot is off its place; the ankle height comes from the skeleton (Grievous 7.3, super battle droid 2.3, all others 4.2).
+- Checks: `hover.cpp`, `afloat.cpp`, `bal.cpp` (clips), `tests/feet_lock.py`, `feet_pop.py`, `feet_end2.py`, `feet_pass.py` (the game, one character, `md_weightDebug 6`).
