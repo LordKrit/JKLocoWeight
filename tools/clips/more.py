@@ -27,8 +27,8 @@ def sbd(S, M, first, n, stand):
     for s, sg in (('l', 1), ('r', -1)):
         put('pelvis_%s_hip' % s, Rp, at('pelvis', 'pelvis_%s_hip' % s)); hp = at('pelvis', s + 'femurYZ'); T = W['T' + s]; d = T - hp; L = np.minimum(np.linalg.norm(d, axis=1), (l1 + l2) * .999)
         # the knee goes where the foot points
-        ft = np.einsum('nij,mji->nmi', sr(s + 'talus').reshape(n, 3, 3), R0[:, k(M, s + 'talus')].reshape(1, 3, 3)) if False else sr(s + 'talus') @ R0[0, k(M, s + 'talus')].T
-        fwd = np.einsum('nij,j->ni', ft, np.array([0, -1.0, 0])); u = d / np.linalg.norm(d, axis=1, keepdims=True); pole = fwd * .5 + np.array([0, -1.0, 0]) + np.einsum('nij,j->ni', Rp, np.array([0, -1.0, 0])) * .5
+        lev = sr(s + 'talus') @ flat(M, HUMAN, s).T; ft = lev @ flat(S, 2840, s)
+        fwd = np.einsum('nij,j->ni', lev, np.array([0, -1.0, 0])); u = d / np.linalg.norm(d, axis=1, keepdims=True); pole = fwd * .5 + np.array([0, -1.0, 0]) + np.einsum('nij,j->ni', Rp, np.array([0, -1.0, 0])) * .5
         pole -= u * np.sum(pole * u, 1, keepdims=True); pole /= np.linalg.norm(pole, axis=1, keepdims=True)
         c = np.clip((l1 * l1 + L * L - l2 * l2) / (2 * l1 * L), -1, 1); knee = hp + u * (l1 * c)[:, None] + pole * (l1 * np.sqrt(1 - c * c))[:, None]
         for b, a0, a1, p0, p1 in ((s + 'femurYZ', hp, knee, P[k(S, s + 'femurYZ')], P[k(S, s + 'tibia')]), (s + 'tibia', knee, hp + u * L[:, None], P[k(S, s + 'tibia')], P[k(S, s + 'talus')])):
@@ -42,6 +42,11 @@ def sbd(S, M, first, n, stand):
             a, e = W[S.n[p]]; o = np.einsum('nji,nj->ni', a, o - e); r = np.einsum('nji,njk->nik', a, r)
         loc[:, b, :4] = quat(r); loc[:, b, 4:] = o
     return loc, size
+def flat(g, frame, s):
+    """the foot bone of a skeleton when the foot lies flat and looks forward: in the base pose it does not (the shared one is rolled 17 degrees there)"""
+    from gl import joints
+    q = joints(g, frame, 1)[1][0, g.n.index(s + 'talus')]; f = q @ np.array([1.0, 0, 0]); a = -np.arctan2(f[1], f[0]); c, n = np.cos(a), np.sin(a); return np.array([[c, -n, 0], [n, c, 0], [0, 0, 1]]) @ q
+HUMAN = 14552                                                                      # BOTH_STAND1 of the shared skeleton
 def gri(S, M, first, n, stand):
     """the same for Grievous with four arms: his skeleton was made with straight legs, the shared one with legs apart. The turns alone, one to one, put his knees and feet inward"""
     from gl import joints
@@ -49,13 +54,15 @@ def gri(S, M, first, n, stand):
     sj = lambda b: J[:, k(M, b)]; sr = lambda b: R[:, k(M, b)]; h0, h1 = 4.2, 7.3                                       # how high the ankles are over the floor: 4.2 and his 7.3
     size = (L_(S, 'lfemurYZ', 'ltibia') + L_(S, 'ltibia', 'ltalus')) / (L_(M, 'lfemurYZ', 'ltibia') + L_(M, 'ltibia', 'ltalus'))
     def put(b, rot, at): W[b] = (rot, at - np.einsum('nij,j->ni', rot, P[k(S, b)]))
-    hip = sj('pelvis'); H = np.stack([hip[:, 0], hip[:, 1], (hip[:, 2] - fl - h0) * size + h1 + fl], -1); Rp = sr('pelvis'); put('pelvis', Rp, H); at = lambda b, p: np.einsum('nij,j->ni', W[b][0], P[k(S, p)]) + W[b][1]; low = np.zeros(n); T = {}
+    hip = sj('pelvis'); H = np.stack([hip[:, 0], hip[:, 1], (hip[:, 2] - fl - h0) * size + h1 + fl], -1); Rp = sr('pelvis'); put('pelvis', Rp, H); at = lambda b, p: np.einsum('nij,j->ni', W[b][0], P[k(S, p)]) + W[b][1]; drop = np.zeros(n); T = {}; F = {}
     for s, sg in (('l', 1), ('r', -1)):
-        A = sj(s + 'talus'); T[s] = np.stack([A[:, 0] + sg * .6, A[:, 1], np.maximum(6.9, (A[:, 2] - fl - h0) * size + h1) + fl], -1); d = T[s] - at('pelvis', s + 'femurYZ'); low = np.maximum(low, np.linalg.norm(d, axis=1) - (L_(S, s + 'femurYZ', s + 'tibia') + L_(S, s + 'tibia', s + 'talus')) * .992)
-    H[:, 2] -= np.maximum(0, low); put('pelvis', Rp, H)
+        lev = sr(s + 'talus') @ flat(M, HUMAN, s).T; F[s] = lev @ flat(S, stand, s); ball = lambda y, h: np.einsum('nij,j->ni', lev, np.array([0, y, -h]))      # the foot itself, without the base pose of its skeleton
+        b = sj(s + 'talus') + ball(-6.0, h0); b[:, 0] += sg * .6; b[:, 2] = np.maximum(b[:, 2] - fl, 0) * size + fl; T[s] = b - ball(-6.0, h1)                       # the ball of his foot goes where the other one's is
+        low = np.minimum(ball(-6.0, h1)[:, 2], ball(2.0, h1)[:, 2]) + T[s][:, 2] - fl; T[s][:, 2] += np.maximum(0, -low); d = T[s] - at('pelvis', s + 'femurYZ'); drop = np.maximum(drop, np.linalg.norm(d, axis=1) - (L_(S, s + 'femurYZ', s + 'tibia') + L_(S, s + 'tibia', s + 'talus')) * .992)
+    H[:, 2] -= np.maximum(0, drop); put('pelvis', Rp, H)
     for s in 'lr':
         l1, l2 = L_(S, s + 'femurYZ', s + 'tibia'), L_(S, s + 'tibia', s + 'talus'); hp = at('pelvis', s + 'femurYZ'); d = T[s] - hp; D = np.minimum(np.linalg.norm(d, axis=1), (l1 + l2) * .999); u = d / np.linalg.norm(d, axis=1, keepdims=True)
-        ft = sr(s + 'talus'); side = np.einsum('nij,j->ni', ft, np.array([1.0, 0, 0])); fwd = np.stack([side[:, 1], -side[:, 0], np.zeros(n)], -1)
+        ft = F[s]; side = np.einsum('nij,j->ni', sr(s + 'talus'), np.array([1.0, 0, 0])); fwd = np.stack([side[:, 1], -side[:, 0], np.zeros(n)], -1)
         v = sj(s + 'talus') - sj(s + 'femurYZ'); v /= np.linalg.norm(v, axis=1, keepdims=True); q = sj(s + 'tibia') - sj(s + 'femurYZ'); q = q - v * np.sum(q * v, 1, keepdims=True); pole = q * .5 + fwd; pole -= u * np.sum(pole * u, 1, keepdims=True); pole /= np.linalg.norm(pole, axis=1, keepdims=True)
         c = np.clip((l1 * l1 + D * D - l2 * l2) / (2 * l1 * D), -1, 1); knee = hp + u * (l1 * c)[:, None] + pole * (l1 * np.sqrt(1 - c * c))[:, None]
         for b, a0, a1, e in ((s + 'femurYZ', hp, knee, s + 'tibia'), (s + 'tibia', knee, hp + u * D[:, None], s + 'talus')):

@@ -107,3 +107,12 @@ Not affiliated with Lucasfilm, Disney or Raven Software.
 
 ### Straight legs
 The people of the captures brake side-on: hips up to 60 degrees round, feet up to 80, and every stop ended in the same low stance. `tools/clips/legfix.h` brings every start, stop, side step, jump and landing back to the way he goes: hips at most about 12 degrees round (26 sideways), knees over the feet, flat soles, standing feet nailed, no splits. `legstat.cpp` prints the numbers before and after. Which stance he takes at the end only the game knows, so `MD_Loco_Arrives` and `md_feet.cpp` bring the last steps there: a foot moves to its place while it is in the air. Grievous with four arms gets clips solved for his own bones (`gri` in `more.py`, `installer/install/gri4.bin`). Tests: `tests/weight_stands.cfg` with `tests/stance.py` (how he stands) and `tests/feet_turn.py` (hips, feet and knees by move).
+
+### Soles and toes
+In `_humanoid` a foot that lies flat is rolled 17 degrees against the base pose, so "level" is measured against the foot in `BOTH_STAND1`, never against the base pose (`Sole` in `legfix.h`, `flat` in `more.py`). Rules, after D. Holden, *Inverse Kinematics and Foot Locking* (2026), and J. van den Heuvel and J. Cunliffe, *The Right Foot in the Wrong Place* (Valve, SIGGRAPH 2021):
+1. The IK is a small correction on top of the clip. The clip keeps its own foot, only the difference is added.
+2. The ball of the foot is what stands still, not the ankle.
+3. The lowest point of the foot stays on the floor while it rolls, and no point of it goes below.
+4. A foot only changes its place while it is in the air.
+
+Checks: `tools/clips/soles.cpp` (clips), `tests/soles_level.py` (the game).

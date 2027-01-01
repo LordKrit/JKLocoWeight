@@ -108,6 +108,7 @@ namespace
 
 	// ---- the legs in one frame of the skeleton file, without anything the game does to them: read once from a second body nobody sees
 	struct Pose { V joint[BONES]; float yaw[2] = {}; bool ok = false; };
+	float StepPitch(const float way, const float u) { return sinf(u * 6.2832f) * Clamp(way * .9f, 4, 22); }   // degrees, + = toes down, u 0 .. 1
 	float YawOf(const V f) { return RAD2DEG(atan2f(f.x, -f.y)); }          // of a direction in model space: + to his left
 	const Pose& PoseOf(CGhoul2Info* of, const Rest& rest, const int frame, const int glas)
 	{
@@ -379,7 +380,11 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 		f.off = f.at - A; f.off.z = 0; f.turn = AngleSubtract(f.yaw, yaw);
 		if (mode == FIGHT)
 		{// a foot that has to wait turns on its ball before the knee is wrung, toes in less than toes out
-			const float lo = k ? -42.0f : -24.0f, hi = k ? 24.0f : 42.0f; if (f.turn < lo || f.turn > hi) { f.turn = Clamp(f.turn, lo, hi); f.yaw = yaw + f.turn; }
+			const float lo = k ? -42.0f : -24.0f, hi = k ? 24.0f : 42.0f; if (f.turn < lo || f.turn > hi)
+			{// (on the ball: that stays where it is, the heel goes round)
+				const float was = DEG2RAD(f.yaw), ball = 6.0f * scale; f.turn = Clamp(f.turn, lo, hi); f.yaw = yaw + f.turn; const float now = DEG2RAD(f.yaw);
+				f.at = f.at + V{ cosf(was) - cosf(now), sinf(was) - sinf(now), 0 } * ball; f.off = f.at - A; f.off.z = 0;
+			}
 		}
 		if (mode == WALK)
 		{// what the matching pace leaves over
@@ -476,7 +481,7 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 	{
 		const Foot& f = s.f[k]; const int b = k ? R_FEMUR : L_FEMUR;
 		aim[k] = joint[b + 2] + dir_m(f.off + f.push) * (1 / scale);
-		if (f.steps) { const float u = Clamp(f.t / f.dur, 0, 1); aim[k].z += Clamp(1.6f + f.way * .11f, 1.6f, 5.0f) * 4 * u * (1 - u) * (1.15f - .3f * u); }
+		if (f.steps) { const float u = Clamp(f.t / f.dur, 0, 1); const float lift = Clamp(1.6f + f.way * .11f, 1.6f, 5.0f) * 4 * u * (1 - u) * (1.15f - .3f * u), toes = 6.0f * sinf(DEG2RAD(StepPitch(f.way, u))); aim[k].z += lift > toes ? lift : toes; }   // the heel comes up first, the toes never go into the floor
 		const V h = lean * (joint[b] + s.to); const float flat = sqrtf((h.x - aim[k].x) * (h.x - aim[k].x) + (h.y - aim[k].y) * (h.y - aim[k].y));
 		const float own = Len(joint[b + 2] - joint[b]), reach = Clamp(own, full, (thigh + shin) * .999f);   // a leg the animation stretches may be as long
 		const float high = flat < reach ? sqrtf(reach * reach - flat * flat) : 2; const float d = h.z - aim[k].z - high; if (d > need && !f.steps) need = d;
@@ -514,7 +519,7 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 		const M f3 = r2 * m1 * fin[b + 2]; M want = fin[b + 2]; want = Axis({ 0, 0, 1 }, DEG2RAD(f.turn)) * want;
 		if (f.steps)
 		{// heel first off the floor, toes up before it comes down
-			const float u = Clamp(f.t / f.dur, 0, 1), p = sinf(u * 6.2832f) * Clamp(f.way * .9f, 4, 22); const V side = Turn(want, { 1, 0, 0 }); want = Axis(side, DEG2RAD(p)) * want;
+			const float u = Clamp(f.t / f.dur, 0, 1), p = StepPitch(f.way, u); const V side = Turn(want, { 1, 0, 0 }); want = Axis(side, DEG2RAD(p)) * want;
 		}
 		M back = Inverse(f3), r3; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) r3.r[i][j] = want.r[i][0] * back.r[0][j] + want.r[i][1] * back.r[1][j] + want.r[i][2] * back.r[2][j];
 		SetBone(g, b + 2, Inverse(f3) * (About(r3, r2 * A1) * f3));
