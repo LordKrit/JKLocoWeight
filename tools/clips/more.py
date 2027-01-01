@@ -42,6 +42,36 @@ def sbd(S, M, first, n, stand):
             a, e = W[S.n[p]]; o = np.einsum('nji,nj->ni', a, o - e); r = np.einsum('nji,njk->nik', a, r)
         loc[:, b, :4] = quat(r); loc[:, b, 4:] = o
     return loc, size
+def gri(S, M, first, n, stand):
+    """the same for Grievous with four arms: his skeleton was made with straight legs, the shared one with legs apart. The turns alone, one to one, put his knees and feet inward"""
+    from gl import joints
+    J, R = joints(M, first, n); k = lambda g, b: g.n.index(b); P = S.p; L_ = lambda g, a, b: np.linalg.norm(g.p[k(g, a)] - g.p[k(g, b)]); W = {'model_root': (np.tile(np.eye(3), (n, 1, 1)), np.zeros((n, 3)))}; fl = -24.0; W['model_root'][1][:, 2] = fl
+    sj = lambda b: J[:, k(M, b)]; sr = lambda b: R[:, k(M, b)]; h0, h1 = 4.2, 7.3                                       # how high the ankles are over the floor: 4.2 and his 7.3
+    size = (L_(S, 'lfemurYZ', 'ltibia') + L_(S, 'ltibia', 'ltalus')) / (L_(M, 'lfemurYZ', 'ltibia') + L_(M, 'ltibia', 'ltalus'))
+    def put(b, rot, at): W[b] = (rot, at - np.einsum('nij,j->ni', rot, P[k(S, b)]))
+    hip = sj('pelvis'); H = np.stack([hip[:, 0], hip[:, 1], (hip[:, 2] - fl - h0) * size + h1 + fl], -1); Rp = sr('pelvis'); put('pelvis', Rp, H); at = lambda b, p: np.einsum('nij,j->ni', W[b][0], P[k(S, p)]) + W[b][1]; low = np.zeros(n); T = {}
+    for s, sg in (('l', 1), ('r', -1)):
+        A = sj(s + 'talus'); T[s] = np.stack([A[:, 0] + sg * .6, A[:, 1], np.maximum(6.9, (A[:, 2] - fl - h0) * size + h1) + fl], -1); d = T[s] - at('pelvis', s + 'femurYZ'); low = np.maximum(low, np.linalg.norm(d, axis=1) - (L_(S, s + 'femurYZ', s + 'tibia') + L_(S, s + 'tibia', s + 'talus')) * .992)
+    H[:, 2] -= np.maximum(0, low); put('pelvis', Rp, H)
+    for s in 'lr':
+        l1, l2 = L_(S, s + 'femurYZ', s + 'tibia'), L_(S, s + 'tibia', s + 'talus'); hp = at('pelvis', s + 'femurYZ'); d = T[s] - hp; D = np.minimum(np.linalg.norm(d, axis=1), (l1 + l2) * .999); u = d / np.linalg.norm(d, axis=1, keepdims=True)
+        ft = sr(s + 'talus'); side = np.einsum('nij,j->ni', ft, np.array([1.0, 0, 0])); fwd = np.stack([side[:, 1], -side[:, 0], np.zeros(n)], -1)
+        v = sj(s + 'talus') - sj(s + 'femurYZ'); v /= np.linalg.norm(v, axis=1, keepdims=True); q = sj(s + 'tibia') - sj(s + 'femurYZ'); q = q - v * np.sum(q * v, 1, keepdims=True); pole = q * .5 + fwd; pole -= u * np.sum(pole * u, 1, keepdims=True); pole /= np.linalg.norm(pole, axis=1, keepdims=True)
+        c = np.clip((l1 * l1 + D * D - l2 * l2) / (2 * l1 * D), -1, 1); knee = hp + u * (l1 * c)[:, None] + pole * (l1 * np.sqrt(1 - c * c))[:, None]
+        for b, a0, a1, e in ((s + 'femurYZ', hp, knee, s + 'tibia'), (s + 'tibia', knee, hp + u * D[:, None], s + 'talus')):
+            put(b, frameof(a1 - a0, pole) @ frameof((P[k(S, e)] - P[k(S, b)])[None], np.array([[0, -1.0, 0]]))[0].T, a0)
+        W[s + 'femurX'] = W[s + 'femurYZ']; put(s + 'talus', ft, at(s + 'tibia', s + 'talus'))
+        if s + 'tarsal' in S.n: W[s + 'tarsal'] = W[s + 'talus']
+    return local(S, W, n, stand)
+def local(S, W, n, stand):
+    loc = np.zeros((n, S.nb, 7)); q, t = S.loc(stand, 1)
+    for b, name in enumerate(S.n):
+        if name not in W: loc[:, b, :4] = q[0, b]; loc[:, b, 4:] = t[0, b]; continue     # above the hips and the rest: as he stands, his own animations have it
+        r, o = W[name]; p = S.par[b]
+        if p >= 0:
+            a, e = W[S.n[p]]; o = np.einsum('nji,nj->ni', a, o - e); r = np.einsum('nji,njk->nik', a, r)
+        loc[:, b, :4] = quat(r); loc[:, b, 4:] = o
+    return loc
 def gaits(g, cfg):
     from gl import joints
     r = {}

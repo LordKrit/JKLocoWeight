@@ -84,6 +84,7 @@ namespace
 		float foot[2][3] = {}, foot_v[2][3] = {}; int foot_time = 0; float foot_yaw = 0; bool feet = false;
 		int down = 3, steps = 0;
 		int ducked = 0;
+		float in_f = 0; int over_at = 0, over_t = 0, over_end = 0, stand = -1;   // where he came into the clip; when the last one that ends in a stand was over; the stance of the game he takes
 		float past_yaw = 0, past_v = 0; int past = 0;                    // the last steady run: a turn round starts out of it
 		int run_since = 0;                                               // since when his legs run
 		int still = 0;                                                   // the last time he stood
@@ -288,7 +289,7 @@ namespace
 			if (w == WP_EMPLACED_GUN || w == WP_TURRET || w == WP_ATST_MAIN || w == WP_ATST_SIDE || w == WP_BOT_LASER || w == WP_DROIDEKA || w == WP_TIE_FIGHTER || e->client->ps.eFlags & EF_LOCKED_TO_WEAPON) return nullptr;
 			return droid ? "bd" : "gun";
 		}
-		if (droid && w != WP_SABER) return "bd";
+		if (droid && !(w == WP_SABER && e->client->ps.SaberActive())) return "bd";   // (with a saber on his belt or nothing at all too)
 		for (const char* q : { glm, type })
 		{
 			if (Has(q, "sidious") || Has(q, "palpatine") || Has(q, "emperor")) return e->client->ps.SaberActive() ? "sid3" : "sid1";
@@ -504,11 +505,22 @@ namespace
 		s.feet = true; s.foot_time = now;
 	}
 
+	// a move that ends in a stand, and its last frame that is shown
+	bool Stands(const Loco& s) { return s.set && s.clip >= 0 && (s.state == S_STOP || s.state == S_LAND && s.clip != LEAP); }
+	int EndFrame(const Loco& s)
+	{
+		const Clip& c = s.set->c[s.clip]; int f = s.state == S_LAND ? s.clip == JUMP ? c.m[1] + 17 : c.m[2] : c.m[1] + 19;
+		if (f > c.n - 3) f = c.n - 3; return f < 0 ? 0 : f;
+	}
+	int EndOf(const Loco& s) { return s.set->c[s.clip].first + s.shift + EndFrame(s); }
+
 	void End(gentity_t* e, Loco& s, const int blend, const char* why, const bool instep = false)
 	{
 		if (s.state == NONE) return;
 		if (c_debug->integer) gi.Printf("weight %d %d: over (%s) legs %s torso %s\n", Now(), e->s.number, why, animTable[e->client->ps.legsAnim].name, animTable[e->client->ps.torsoAnim].name);
 		if (instep) LookAtFeet(e, s);
+		if (Stands(s) && s.own[0]) { s.over_at = Now(); s.over_t = blend; s.over_end = EndOf(s); }
+		else if (s.own[0] && (s.state == S_GO || s.state == S_START) && Kind(e->client->ps.legsAnim) & A_STAND) { s.over_at = Now(); s.over_t = blend; s.over_end = -1; }   // stops in his first steps: only his feet are looked after
 		s.state = NONE;
 		GiveBack(e, s, 0, blend, instep); GiveBack(e, s, 1, blend, instep);
 		s.down = 3;
@@ -542,7 +554,7 @@ namespace
 
 	void Go(gentity_t* e, Loco& s, const State state, const int clip, const float f, const float rate, const int blend)
 	{
-		s.state = state; s.clip = clip; s.f = f; s.rate = rate;
+		s.state = state; s.clip = clip; s.f = f; s.in_f = f; s.rate = rate;
 		s.shown[0] = s.shown[1] = -1;                                    // the same clip from another place is a new one
 		s.own[0] = true;
 		if (c_debug->integer) gi.Printf("weight %d %d: %s %s %.0f rate %.2f\n", Now(), e->s.number, s.set->name, clip_names[clip], f, rate);
@@ -651,6 +663,31 @@ namespace
 	bool ours_ = false;                                                  // this step of Pmove
 }
 
+bool MD_Loco_Arrives(gentity_t* e, MD_Arrival* a)
+{
+	Loco* p = Of(e); if (!p || p->who != e || !e->client) return false;
+	Loco& s = *p; const playerState_t& ps = e->client->ps; const int set = e->client->clientInfo.animFileIndex, now = Now();
+	if (!ValidAnimFileIndex(set)) return false;
+	const bool on = s.state != NONE && s.own[0] && Stands(s);
+	if (!on && (s.state != NONE || !s.over_at || now - s.over_at > 900 || now < s.over_at)) return false;
+	// the stance: what the game has him stand in. While he still comes down from a jump, the one he had before
+	const int legs = ps.legsAnim; if (Kind(legs) & A_STAND) s.stand = legs; else if (!on || s.state == S_STOP) return false;
+	if (s.stand < 0 || !(Kind(s.stand) & A_STAND)) return false;
+	const animation_t& an = level.knownAnimFileSets[set].animations[s.stand]; if (an.numFrames <= 0 || an.glaIndex) return false;
+	a->on = on; a->stand = an.firstFrame; a->glas = CS_GlaOffset(e); a->end = on ? EndOf(s) : s.over_end; a->hips = a->foot[0] = a->foot[1] = 1; a->left = 0;
+	if (!on && a->end < 0) return true;
+	if (!on) { a->left = s.over_t > 0 ? 1 - (now - s.over_at) / static_cast<float>(s.over_t) : 0; if (a->left < 0) a->left = 0; return true; }
+	const Clip& c = s.set->c[s.clip]; const int last = EndFrame(s);
+	const float h0 = s.state == S_LAND ? static_cast<float>(c.m[1]) : s.in_f, h1 = s.state == S_LAND ? static_cast<float>(last) : static_cast<float>(c.m[1] + 4);
+	float u = h1 > h0 + 1 ? (s.f - h0) / (h1 - h0) : 1; u = u < 0 ? 0 : u > 1 ? 1 : u; a->hips = u * u * (3 - 2 * u);
+	for (int k = 0; k < 2; k++)
+	{// a foot goes there while it is in the air: who stands on it stays where he stands
+		float all = 0, made = 0;
+		for (int i = static_cast<int>(s.in_f); i <= last; i++) if (i >= 0 && !(c.f[i].down >> k & 1)) { all += 1; made += s.f >= i + 1 ? 1 : s.f > i ? s.f - i : 0; }
+		u = all >= 4 ? made / all : 0; a->foot[k] = u * u * (3 - 2 * u);
+	}
+	return true;
+}
 bool MD_Loco_OwnsLegs(const int n) { return n >= 0 && n < MAX_GENTITIES && st_[n].state != NONE && st_[n].own[0]; }
 
 // ---------------------------------------------------------------------------
@@ -1056,7 +1093,7 @@ void MD_Loco_Update(gentity_t* e)
 		const int k = on ? LEAP : fall > 560 ? HDEEP : fall > 310 ? HLAND : JUMP; const Clip& c = s.set->c[k];
 		if (from == k)
 		{
-			s.f = static_cast<float>(c.m[1]); s.state = S_LAND; s.rate = 1.15f; s.blend[0] = s.blend[1] = 0;
+			s.f = s.in_f = static_cast<float>(c.m[1]); s.state = S_LAND; s.rate = 1.15f; s.blend[0] = s.blend[1] = 0;
 			s.shown[0] = s.shown[1] = -1; Show(e, s, 0, 60); if (s.own[1]) Show(e, s, 1, 60);
 		}
 		else Go(e, s, S_LAND, k, static_cast<float>(k == HLAND || k == HDEEP ? c.m[0] : c.m[1]), 1.15f, from < 0 ? 110 : 80);

@@ -8,7 +8,7 @@ def find(md, out):
     """{file: (pack, name in it)}: the last pack has the say"""
     r = {}
     for p in sorted(glob.glob(os.path.join(glob.escape(md), '*.pk3')), key=lambda p: os.path.basename(p).lower()):
-        if os.path.basename(p).lower() == os.path.basename(out).lower(): continue
+        if os.path.basename(p).lower() in (os.path.basename(out).lower(), 'zzz_zz_zz_zz_zz_film_duels_weight.pk3'): continue     # (ours, of an earlier start)
         with zipfile.ZipFile(p) as z:
             for i in z.infolist():
                 n = i.filename.replace('\\', '/').lower()

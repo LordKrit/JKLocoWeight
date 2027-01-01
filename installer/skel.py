@@ -3,7 +3,7 @@
 import os, sys, zipfile, zlib, glob, binascii, array
 import clipsw
 SBD, GRI, MORE = 'models/players/_humanoid_sbd/_humanoid.gla', 'models/players/_humanoid_grievous_fa/_humanoid.gla', 'ext_data/md_loco_more.bin'
-SBD_CRC, GRI_FRAMES, GRI_SET = 0x8f1dfdfe, 107067, (32769, 1814)
+SBD_CRC, GRI_FRAMES = 0x8f1dfdfe, 107067
 def find(md, name):
     """the pack that has the say about this file: the last one"""
     r = None
@@ -25,8 +25,7 @@ def pack(md, dst, say=print, more=None):
             if g:
                 with zipfile.ZipFile(g[0]) as z: d = z.read(g[1])
                 if clipsw.head(d)[0] == GRI_FRAMES:
-                    D = clipsw.data(False); nb = len(D[0]); a, n = GRI_SET; ix = D[3][a * nb:(a + n) * nb]; use = sorted(set(ix)); at = {x: i for i, x in enumerate(use)}
-                    x, k = clipsw.extend(d, (D[0], n, b''.join(D[2][14 * i:14 * i + 14] for i in use), array.array('I', [at[i] for i in ix])), GRI_FRAMES); Z.writestr(GRI, x); done.append('Grievous with four arms'); say('      Grievous with four arms: %d -> %d frames' % (GRI_FRAMES, k))
+                    D = clipsw.frames('gri4.bin'); x, k = clipsw.extend(d, D, GRI_FRAMES); Z.writestr(GRI, x); done.append('Grievous with four arms'); say('      Grievous with four arms: %d -> %d frames' % (GRI_FRAMES, k))
             Z.writestr(MORE, open(I(more or 'md_loco_more.bin'), 'rb').read())
         if not done: return done
         with zipfile.ZipFile(tmp) as Z:

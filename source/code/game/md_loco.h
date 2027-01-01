@@ -34,4 +34,14 @@ float MD_Loco_Twist(const centity_s* cent);                             // what 
 bool MD_Loco_LegsYaw(const centity_s* cent, float* yaw);                // stops: the legs stay where he came from
 int MD_Loco_Steps(const centity_s* cent);                               // feet that came down since the last call: 1 left, 2 right
 bool MD_Loco_OwnsLegs(int ent_num);
+// He comes to a stand in one of our clips, or has just done so (2 Jan 2027: every stop ended in one and the same stance of the capture, and
+// his own of the game is another one: the last steps go to where his own stance has the feet)
+struct MD_Arrival
+{
+	bool on = false;                                                     // the clip has the legs still
+	int end = 0, stand = 0, glas = 0;                                    // frames of the skeleton file: how the clip ends, his own stance of the game; which file
+	float hips = 0, foot[2] = {};                                        // how much of the way from the one to the other he has made by now
+	float left = 0;                                                      // on == false: what Ghoul2 still shows of the clip (1 .. 0)
+};
+bool MD_Loco_Arrives(gentity_s* ent, MD_Arrival* a);
 void MD_Loco_AddStep(gentity_s* ent, int foot);                         // md_feet.cpp: a foot came down

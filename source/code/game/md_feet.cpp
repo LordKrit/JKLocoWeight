@@ -106,6 +106,37 @@ namespace
 		return *r;
 	}
 
+	// ---- the legs in one frame of the skeleton file, without anything the game does to them: read once from a second body nobody sees
+	struct Pose { V joint[BONES]; float yaw[2] = {}; bool ok = false; };
+	float YawOf(const V f) { return RAD2DEG(atan2f(f.x, -f.y)); }          // of a direction in model space: + to his left
+	const Pose& PoseOf(CGhoul2Info* of, const Rest& rest, const int frame, const int glas)
+	{
+		struct Kept { const Rest* rest; int frame, glas; Pose p; };
+		static std::vector<Kept*> kept;
+		for (const Kept* k : kept) if (k->rest == &rest && k->frame == frame && k->glas == glas) return k->p;
+		if (kept.size() > 600) { for (const Kept* k : kept) delete k; kept.clear(); }
+		Kept* n = new Kept{ &rest, frame, glas, {} }; kept.push_back(n); Pose& p = n->p;
+		CGhoul2Info_v body; const int at = gi.G2API_InitGhoul2Model(body, of->mFileName, 0, NULL_HANDLE, NULL_HANDLE, 0, 0);
+		if (at >= 0 && body.size() > at)
+		{
+			CGhoul2Info* g = &body[at]; gi.G2API_SetAnimIndex(g, glas);
+			bool ok = gi.G2API_SetBoneAnim(g, "model_root", frame, frame + 1, BONE_ANIM_OVERRIDE_FREEZE, 1.0f, cg.time, static_cast<float>(frame), 0) != qfalse; vec3_t one = { 0, 0, 0 };
+			for (int b = 0; ok && b < BONES; b++)
+			{
+				const int bolt = gi.G2API_AddBolt(g, bone_name[b]); if (bolt < 0) { ok = false; break; }
+				mdxaBone_t m; gi.G2API_GetBoltMatrix(body, at, bolt, &m, vec3_origin, vec3_origin, cg.time, cgs.model_draw, one);
+				p.joint[b] = { m.matrix[1][3], -m.matrix[0][3], m.matrix[2][3] };
+				if (b == L_TALUS || b == R_TALUS)
+				{
+					M w; for (int j = 0; j < 3; j++) { w.r[0][j] = m.matrix[1][j]; w.r[1][j] = -m.matrix[0][j]; w.r[2][j] = m.matrix[2][j]; }
+					M back = Inverse(rest.base[b]); w.t = back.t = {}; p.yaw[b == R_TALUS] = YawOf(Turn(w * back, { 0, -1, 0 }));
+				}
+			}
+			const float h = p.joint[PELVIS].z + 24; p.ok = ok && h > 8 && h < 70;
+		}
+		gi.G2API_CleanGhoul2Models(body); return p;
+	}
+
 	// ---- what is remembered of a body
 	struct Foot
 	{ V was;
@@ -121,6 +152,7 @@ namespace
 		Foot f[2];
 		int mode = 0, mode_at = 0; float drop = 0, pitch = 0, roll = 0, pv = 0, rv = 0;
 		float yaw = 0, spin = 0; int last_foot = -1;                     // where he faces, how fast he turns (degrees a second), which foot stepped last
+		V to; bool comes = false;                                        // the way his hips still have to his own stance (model)
 		V v, a; int last_step = 0, calm = 0; V org; float fall = 0, dip = 0, dip_v = 0;
 	};
 	Body body_[MAX_GENTITIES];
@@ -194,7 +226,9 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 	if (!e->client || !e->ghoul2.size() || e->playerModel < 0 || e->playerModel >= e->ghoul2.size()) return;
 	if (cg.time == s.time && s.set) return;                                // drawn a second time in this frame
 	const float dt = Clamp((cg.time - s.time) * .001f, 0, .1f); s.time = cg.time;
-	const Mode mode = ModeOf(e);
+	Mode mode = ModeOf(e);
+	MD_Arrival way; const bool comes = (mode == CLIP || mode == OFF || mode == FIGHT) && e->client->ps.groundEntityNum != ENTITYNUM_NONE && e->health > 0 && !in_camera && c_feet->integer && !MD_FilmDuel_Active(e) && MD_Loco_Arrives(e, &way);
+	if (comes && !way.on && mode == OFF && !(e->client->ps.pm_flags & PMF_DUCKED) && e->client->ps.pm_type == PM_NORMAL) mode = FIGHT;   // has just come to a stand: he may set his feet as in a fight
 	if (mode != s.mode) { s.mode = mode; s.mode_at = cg.time; }
 	if (c_debug->integer == 7 && mode == OFF) gi.Printf("~f off %d %s v %.0f %.0f %.0f\n", cg.time, animTable[e->client->ps.legsAnim].name, e->client->ps.velocity[0], e->client->ps.velocity[1], e->client->ps.velocity[2]);
 	const V org{ origin[0], origin[1], origin[2] };
@@ -203,7 +237,7 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 		if (Len(d) > 120) { s.f[0] = s.f[1] = Foot{}; }                    // somewhere else at once
 	}
 	if (mode == OFF) s.fall = e->client->ps.groundEntityNum == ENTITYNUM_NONE ? e->client->ps.velocity[2] : 0;
-	const bool rest_left = s.drop + s.dip > .05f || fabsf(s.pitch) + fabsf(s.roll) > .15f || Len(s.f[0].off) + Len(s.f[1].off) > .15f || fabsf(s.f[0].turn) + fabsf(s.f[1].turn) > .5f || Len(s.f[0].push) + Len(s.f[1].push) > .1f;
+	const bool rest_left = s.drop + s.dip + Len(s.to) > .05f || fabsf(s.pitch) + fabsf(s.roll) > .15f || Len(s.f[0].off) + Len(s.f[1].off) > .15f || fabsf(s.f[0].turn) + fabsf(s.f[1].turn) > .5f || Len(s.f[0].push) + Len(s.f[1].push) > .1f;
 	if (mode == OFF && !rest_left || e->health <= 0) { Release(e, s); s.f[0] = s.f[1] = Foot{}; s.drop = s.pitch = s.roll = s.pv = s.rv = s.dip = s.dip_v = 0; s.v = s.a = {}; return; }
 	CGhoul2Info* g = &e->ghoul2[e->playerModel];
 	const Rest& rest = RestOf(g);
@@ -294,6 +328,25 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 		const V l = world(joint[L_TALUS]) + s.f[0].off, q = world(joint[R_TALUS]) + s.f[1].off; V d = l - q; d.z = 0; const float n = Dot(d, d); if (n < 1) return .5f;
 		V m = mid + vel * t - q; m.z = 0; return Clamp(Dot(m, d) / n, 0, 1);
 	};
+	V to[2]; float to_turn[2] = {}; bool go = false; s.to = {};
+	if (comes && mode != OFF && way.end >= 0)
+	{
+		const Pose &end = PoseOf(g, rest, way.end, way.glas), &own = PoseOf(g, rest, way.stand, way.glas);
+		if (end.ok && own.ok)
+		{
+			const V h = own.joint[PELVIS] - end.joint[PELVIS]; const float w = way.on ? way.hips : way.left;
+			s.to = { Clamp(h.x, -5, 5) * w, Clamp(h.y, -6, 6) * w, Clamp(h.z, -7, 7) * w };
+			go = way.on;
+			for (int k = 0; go && k < 2; k++)
+			{
+				V d = own.joint[k ? R_TALUS : L_TALUS] - end.joint[k ? R_TALUS : L_TALUS]; d.z = 0; const float l = Len(d); if (l > 22) d = d * (22 / l);
+				float y = own.yaw[k]; y = k ? Clamp(y, -45, 25) : Clamp(y, -25, 45);   // (the hips are not turned yet: a foot that stands across comes round with them)
+				to[k] = (ax0 * -d.y + ax1 * d.x) * (scale * way.foot[k]); to[k].z = 0; to_turn[k] = AngleSubtract(y, end.yaw[k]) * way.foot[k];
+			}
+			if (c_debug->integer == 9) gi.Printf("~a %d on %d end %d stand %d hips %.2f feet %.2f %.2f left %.2f : hips %.1f %.1f %.1f, feet %.1f %.1f %.0f / %.1f %.1f %.0f\n", cg.time, way.on, way.end, way.stand, way.hips, way.foot[0], way.foot[1], way.left, h.x, h.y, h.z,
+				own.joint[L_TALUS].x - end.joint[L_TALUS].x, own.joint[L_TALUS].y - end.joint[L_TALUS].y, own.yaw[0] - end.yaw[0], own.joint[R_TALUS].x - end.joint[R_TALUS].x, own.joint[R_TALUS].y - end.joint[R_TALUS].y, own.yaw[1] - end.yaw[1]);
+		}
+	}
 	const float stand = 4.2f;                                            // the ankle of a standing foot over the floor
 	for (int k = 0; k < 2; k++)
 	{
@@ -301,6 +354,7 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 		const V fw = Turn(fin[b], { 0, -1, 0 }); const V Fw = ax0 * -fw.y + ax1 * fw.x;
 		const float yaw = RAD2DEG(atan2f(Fw.y, Fw.x)), up = a.z + 24 - stand;
 		const float fade = expf(-dt / .07f);
+		if (go) { f.held = f.steps = false; f.was = A; const float q = expf(-dt / .05f); f.off = to[k] + (f.off - to[k]) * (way.foot[k] > 0 ? q : fade); f.turn = to_turn[k] + AngleSubtract(f.turn, to_turn[k]) * (way.foot[k] > 0 ? q : fade); continue; }
 		if (mode != FIGHT && mode != WALK) { f.held = f.steps = false; f.off = f.off * fade; f.turn *= fade; continue; }
 		// a walk: the foot is down when it is low and the animation itself has (almost) stopped it over the floor
 		const V slide = dt > 0 ? (A - f.was) * (1 / dt) : V{}; f.was = A; const float going = sqrtf(slide.x * slide.x + slide.y * slide.y);
@@ -423,19 +477,19 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 		const Foot& f = s.f[k]; const int b = k ? R_FEMUR : L_FEMUR;
 		aim[k] = joint[b + 2] + dir_m(f.off + f.push) * (1 / scale);
 		if (f.steps) { const float u = Clamp(f.t / f.dur, 0, 1); aim[k].z += Clamp(1.6f + f.way * .11f, 1.6f, 5.0f) * 4 * u * (1 - u) * (1.15f - .3f * u); }
-		const V h = lean * joint[b]; const float flat = sqrtf((h.x - aim[k].x) * (h.x - aim[k].x) + (h.y - aim[k].y) * (h.y - aim[k].y));
+		const V h = lean * (joint[b] + s.to); const float flat = sqrtf((h.x - aim[k].x) * (h.x - aim[k].x) + (h.y - aim[k].y) * (h.y - aim[k].y));
 		const float own = Len(joint[b + 2] - joint[b]), reach = Clamp(own, full, (thigh + shin) * .999f);   // a leg the animation stretches may be as long
 		const float high = flat < reach ? sqrtf(reach * reach - flat * flat) : 2; const float d = h.z - aim[k].z - high; if (d > need && !f.steps) need = d;
 	}
 	{
 		float want = need > 0 ? need : 0; if (mode == FIGHT && (s.f[0].steps || s.f[1].steps)) want += .9f;
-		{ const float most = mode == FIGHT ? 7.0f : mode == CLIP ? .6f : 1.3f; want = want > most ? most : want; } s.drop += (want - s.drop) * (1 - expf(-dt / (want > s.drop ? .045f : .13f)));
+		{ const float most = mode == FIGHT ? 7.0f : mode == CLIP ? (go ? 3.0f : .6f) : 1.3f; want = want > most ? most : want; } s.drop += (want - s.drop) * (1 - expf(-dt / (want > s.drop ? .045f : .13f)));
 	}
 	if (c_debug->integer == 8)
 	{
 		const M& q = fin[PELVIS]; gi.Printf("~m fin %.3f %.3f %.3f / %.3f %.3f %.3f / %.3f %.3f %.3f t %.1f %.1f %.1f base t %.1f %.1f %.1f  thigh %.1f shin %.1f drop %.1f\n", q.r[0][0], q.r[0][1], q.r[0][2], q.r[1][0], q.r[1][1], q.r[1][2], q.r[2][0], q.r[2][1], q.r[2][2], q.t.x, q.t.y, q.t.z, rest.base[0].t.x, rest.base[0].t.y, rest.base[0].t.z, thigh, shin, s.drop);
 	}
-	M hips = lean; hips.t.z -= s.drop + s.dip;
+	M shift; shift.t = s.to; M hips = lean * shift; hips.t.z -= s.drop + s.dip;
 	SetBone(g, PELVIS, Inverse(fin[PELVIS]) * hips * fin[PELVIS]);
 	for (int k = 0; k < 2; k++)
 	{

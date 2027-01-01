@@ -13,6 +13,7 @@
 struct V{double x=0,y=0,z=0;};
 inline V operator+(V a,V b){return{a.x+b.x,a.y+b.y,a.z+b.z};}inline V operator-(V a,V b){return{a.x-b.x,a.y-b.y,a.z-b.z};}inline V operator*(V a,double s){return{a.x*s,a.y*s,a.z*s};}inline V operator-(V a){return a*-1;}
 inline double dot(V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;}inline V cross(V a,V b){return{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}inline double len(V a){return sqrt(dot(a,a));}inline V nrm(V a){double l=len(a);return l>1e-9?a*(1/l):V{1,0,0};}
+inline double mixd(double a,double b,double t){return a+(b-a)*t;}
 inline V mix(V a,V b,double t){return a+(b-a)*t;}inline double cl(double x,double a=0,double b=1){return x<a?a:x>b?b:x;}inline double ss(double x){x=cl(x);return x*x*(3-2*x);}
 constexpr double PI=3.14159265358979323846,DEG=PI/180;
 struct Q{double w=1,x=0,y=0,z=0;};
