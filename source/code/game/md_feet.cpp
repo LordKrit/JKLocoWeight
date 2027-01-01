@@ -113,12 +113,14 @@ namespace
 		V at; float yaw = 0;                                             // where it stands in the world
 		V off; float turn = 0;                                           // off its place in the animation now (world), and how far it is turned (degrees)
 		V from; float from_turn = 0, t = 0, dur = .2f, way = 0;
+		V push;                                                          // what keeps it out of the other leg (world)
 	};
 	struct Body
 	{
 		const gentity_t* who = nullptr; int time = 0; bool set = false;
 		Foot f[2];
 		int mode = 0, mode_at = 0; float drop = 0, pitch = 0, roll = 0, pv = 0, rv = 0;
+		float yaw = 0, spin = 0; int last_foot = -1;                     // where he faces, how fast he turns (degrees a second), which foot stepped last
 		V v, a; int last_step = 0, calm = 0; V org; float fall = 0, dip = 0, dip_v = 0;
 	};
 	Body body_[MAX_GENTITIES];
@@ -155,16 +157,17 @@ namespace
 		}
 		return k[anim] != 0;
 	}
-	enum Mode { OFF, FIGHT, WALK, RUN };
+	enum Mode { OFF, FIGHT, WALK, RUN, CLIP };                              // CLIP: a move of the weight mode has the legs, they are only kept apart
 	Mode ModeOf(gentity_t* e)
 	{
-		if (!e->client || e->health <= 0 || in_camera || !c_feet->integer || MD_WeightAmount() <= 0 || MD_Loco_OwnsLegs(e->s.number)) return OFF;
+		if (!e->client || e->health <= 0 || in_camera || !c_feet->integer || MD_WeightAmount() <= 0) return OFF;
 		const playerState_t& ps = e->client->ps;
 		if (ps.groundEntityNum == ENTITYNUM_NONE || ps.pm_type != PM_NORMAL || e->s.m_iVehicleNum || ps.pm_flags & PMF_DUCKED || MD_FilmDuel_Active(e)) return OFF;
 		if (ps.eFlags & (EF_FORCE_GRIPPED | EF_FORCE_DRAINED | EF_FORCE_GRASPED | EF_HELD_BY_WAMPA | EF_HELD_BY_RANCOR)) return OFF;
 		if (PM_InRoll(&ps) || PM_InKnockDown(&ps) || e->client->NPC_class == CLASS_VEHICLE) return OFF;
 		if (e->NPC && (e->NPC->behaviorState == BS_CINEMATIC || e->NPC->tempBehavior == BS_CINEMATIC)) return OFF;
 		const int legs = ps.legsAnim;
+		if (MD_Loco_OwnsLegs(e->s.number)) return CLIP;
 		if (Fights(legs)) return FIGHT;
 		const char* n = legs >= 0 && legs < MAX_ANIMATIONS ? animTable[legs].name : nullptr;
 		if (!n) return OFF;
@@ -200,7 +203,7 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 		if (Len(d) > 120) { s.f[0] = s.f[1] = Foot{}; }                    // somewhere else at once
 	}
 	if (mode == OFF) s.fall = e->client->ps.groundEntityNum == ENTITYNUM_NONE ? e->client->ps.velocity[2] : 0;
-	const bool rest_left = s.drop + s.dip > .05f || fabsf(s.pitch) + fabsf(s.roll) > .15f || Len(s.f[0].off) + Len(s.f[1].off) > .15f || fabsf(s.f[0].turn) + fabsf(s.f[1].turn) > .5f;
+	const bool rest_left = s.drop + s.dip > .05f || fabsf(s.pitch) + fabsf(s.roll) > .15f || Len(s.f[0].off) + Len(s.f[1].off) > .15f || fabsf(s.f[0].turn) + fabsf(s.f[1].turn) > .5f || Len(s.f[0].push) + Len(s.f[1].push) > .1f;
 	if (mode == OFF && !rest_left || e->health <= 0) { Release(e, s); s.f[0] = s.f[1] = Foot{}; s.drop = s.pitch = s.roll = s.pv = s.rv = s.dip = s.dip_v = 0; s.v = s.a = {}; return; }
 	CGhoul2Info* g = &e->ghoul2[e->playerModel];
 	const Rest& rest = RestOf(g);
@@ -242,12 +245,55 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 		s.v = s.v + (vel - s.v) * 1.0f; s.a = s.a + (acc - s.a) * k;
 	}
 	if (speed > 12) s.calm = cg.time;
+	{// how fast he turns
+		const float y = RAD2DEG(atan2f(ax0.y, ax0.x)), rate = dt > 0 ? AngleSubtract(y, s.yaw) / dt : 0; s.yaw = y;
+		const float can = 170;                                           // so many degrees a second he can turn in steps. What is more he swivels on the balls of his feet
+		if (dt > 0) s.spin += (Clamp(rate, -can, can) - s.spin) * (1 - expf(-dt / .05f));
+		const float more = (rate > can ? rate - can : rate < -can ? rate + can : 0) * dt;
+		if (more != 0 && fabsf(more) < 90)
+		{
+			const V mid = world(joint[PELVIS]); const float c = cosf(DEG2RAD(more)), n = sinf(DEG2RAD(more));
+			auto round = [&](V& p) { const V d = p - mid; p.x = mid.x + d.x * c - d.y * n; p.y = mid.y + d.x * n + d.y * c; };
+			for (Foot& f : s.f) { round(f.at); round(f.from); f.yaw = AngleNormalize180(f.yaw + more); }
+		}
+		else if (more != 0) for (Foot& f : s.f) f = Foot{};
+	}
 	// he comes down from a jump: the knees take it
 	if (s.fall < -150 && ps.groundEntityNum != ENTITYNUM_NONE) s.dip_v += Clamp(-s.fall * .16f, 0, 75);
 	s.fall = ps.groundEntityNum == ENTITYNUM_NONE ? ps.velocity[2] : 0;
 	s.dip_v += (-170 * s.dip - 20 * s.dip_v) * dt; s.dip += s.dip_v * dt; s.dip = Clamp(s.dip, 0, 6);
 
 	// ---- the feet
+	// Where the animation will have foot k in a moment: he moves on and turns while the foot is in the air (2 Jan 2027: and half a
+	// step further, or each step is behind him again as soon as it stands)
+	const V mid = world(joint[PELVIS]);
+	auto ahead = [&](const int k, const float t, const float more)
+	{
+		const V a = world(joint[k ? R_TALUS : L_TALUS]), d = a - mid; const float y = DEG2RAD(Clamp(s.spin * (t + more), -55, 55)), c = cosf(y), n = sinf(y);
+		V go = vel * (t + more); { const float l = Len(go), most = 24 * scale; if (l > most) go = go * (most / l); }
+		V o = mid + V{ d.x * c - d.y * n, d.x * n + d.y * c, d.z } + go; return o;
+	};
+	// from his right to his left, across the hips (world), turned on by t seconds
+	auto across = [&](const float t)
+	{
+		V h = joint[L_FEMUR] - joint[R_FEMUR]; h.z = 0; h = Unit(h); V w = ax0 * -h.y + ax1 * h.x; const float y = DEG2RAD(Clamp(s.spin * t, -55, 55)), c = cosf(y), n = sinf(y);
+		return V{ w.x * c - w.y * n, w.x * n + w.y * c, 0 };
+	};
+	// foot k comes down at "to": never over or behind the other one that stands, unless the animation itself crosses the legs
+	auto beside = [&](const int k, V to, const float t)
+	{
+		const V h = across(t); const int o = 1 - k; const V other = world(joint[o ? R_TALUS : L_TALUS]) + s.f[o].off;
+		const V want = world(joint[L_TALUS]) - world(joint[R_TALUS]); const float sep = Dot(want, across(0)), least = sep < 7 * scale ? sep : 7 * scale;
+		const float have = k ? Dot(other - to, h) : Dot(to - other, h);
+		if (have < least) to = to + h * ((k ? -1.0f : 1.0f) * (least - have));
+		return to;
+	};
+	// how much of him rests on the left foot in t seconds: 0 none, 1 all
+	auto on_left = [&](const float t)
+	{
+		const V l = world(joint[L_TALUS]) + s.f[0].off, q = world(joint[R_TALUS]) + s.f[1].off; V d = l - q; d.z = 0; const float n = Dot(d, d); if (n < 1) return .5f;
+		V m = mid + vel * t - q; m.z = 0; return Clamp(Dot(m, d) / n, 0, 1);
+	};
 	const float stand = 4.2f;                                            // the ankle of a standing foot over the floor
 	for (int k = 0; k < 2; k++)
 	{
@@ -263,17 +309,24 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 		{
 			f.t += dt;
 			const float u = Clamp(f.t / f.dur, 0, 1), q = Soft(u);
-			// it comes down where the animation will have the foot, a little ahead of the way
-			const V to = vel * (f.dur * (1 - u) * .9f + .05f);
-			V aim = to; { const float l = Len(aim); if (l > 20 * scale) aim = aim * (20 * scale / l); }
-			const V was = f.from - A; f.off = was * (1 - q) + aim * q; f.turn = f.from_turn * (1 - q);
+			// it comes down where the animation will have the foot, beside the other one
+			const float rest_t = f.dur * (1 - u); const V aim = beside(k, ahead(k, rest_t, .05f + f.dur * .45f), rest_t) - A;
+			const V was = f.from - A; f.off = was * (1 - q) + aim * q; f.turn = f.from_turn * (1 - q) + Clamp(s.spin * (rest_t + .05f), -30, 30) * q;
 			f.off.z = 0;
-			if (u >= 1) { f.steps = false; f.held = true; f.at = A + f.off; f.yaw = yaw + f.turn; s.last_step = cg.time; MD_Loco_AddStep(e, k); }
+			{// on the way it goes round the leg that stands
+				const V other = world(joint[k ? L_TALUS : R_TALUS]) + s.f[1 - k].off; V d = A + f.off - other; d.z = 0; const float l = Len(d), room = 7.5f * scale * sinf(u * 3.1416f);
+				if (l < room) { const V out = across(rest_t) * (k ? -1.0f : 1.0f); V n = (l > .5f ? d * (1 / l) : out) + out * .7f; n = Unit(n); f.off = f.off + n * (room - l); f.off.z = 0; }
+			}
+			if (u >= 1) { f.steps = false; f.held = true; f.at = A + f.off; f.yaw = yaw + f.turn; s.last_step = cg.time; s.last_foot = k; MD_Loco_AddStep(e, k); }
 			continue;
 		}
 		if (lifted) { f.held = false; f.off = f.off * fade; f.turn *= fade; continue; }
 		if (!f.held) { f.held = true; f.at = A + f.off; f.at.z = 0; f.yaw = yaw + f.turn; }
 		f.off = f.at - A; f.off.z = 0; f.turn = AngleSubtract(f.yaw, yaw);
+		if (mode == FIGHT)
+		{// a foot that has to wait turns on its ball before the knee is wrung, toes in less than toes out
+			const float lo = k ? -42.0f : -24.0f, hi = k ? 24.0f : 42.0f; if (f.turn < lo || f.turn > hi) { f.turn = Clamp(f.turn, lo, hi); f.yaw = yaw + f.turn; }
+		}
 		if (mode == WALK)
 		{// what the matching pace leaves over
 			const float l = Len(f.off), most = 9 * scale; if (l > most) { f.off = f.off * (most / l); f.at = A + f.off; }
@@ -281,33 +334,74 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 		}
 	}
 	if (mode == FIGHT)
-	{// who steps?
-		const bool free = !s.f[0].steps && !s.f[1].steps; const bool calm = cg.time - s.calm > 90; const float thr = (calm ? 3.0f : 7.0f) * scale;
-		const V way = speed > 12 ? Unit(vel) : V{};
-		int who = -1; float most = 0;
+	{/* Who steps?  (2 Jan 2027, the user: "check where the feet is to know what he has to move next")
+		Both feet are tried: where would each one come down, how well would he stand then, does it have to go past the other leg, and
+		does he stand on it just now.  Until then the one further off its place went, whatever the other leg did: he stepped across his
+		own feet in a turn and lifted the leg he stood on. */
+		const bool free = !s.f[0].steps && !s.f[1].steps; const bool turns = fabsf(s.spin) > 35, calm = cg.time - s.calm > 90 && !turns; const float thr = (calm ? 3.0f : turns && speed < 60 ? 5.0f : 7.0f) * scale;
+		const float dur = speed > 150 ? .15f : turns && fabsf(s.spin) > 90 ? .17f : calm ? .24f : .2f;
+		float need[2] = {}, far_[2] = {}; V now_at[2], own[2];
 		for (int k = 0; k < 2; k++)
 		{
-			Foot& f = s.f[k]; if (f.steps || !f.held) continue;
-			const float l = Len(f.off), t = fabsf(f.turn), need = l / thr > t / 32 ? l / thr : t / 32;
-			if (need < 1) continue;
-			// the foot in front goes first into a strike, the one behind first when he gives way
-			const V m = joint[k ? R_TALUS : L_TALUS]; const V w = ax0 * -m.y + ax1 * m.x;
-			const float score = need + Dot(w, way) * .05f;
-			if (who < 0 || score > most) { who = k; most = score; }
+			const Foot& f = s.f[k]; now_at[k] = world(joint[k ? R_TALUS : L_TALUS]) + f.off; own[k] = ahead(k, dur, 0); own[k].z = now_at[k].z = 0;
+			const float l = Len(f.off), t = f.turn * (k ? 1 : -1) > 0 ? fabsf(f.turn) / 18 : fabsf(f.turn) / 28; far_[k] = l; need[k] = l / thr > t ? l / thr : t;
 		}
-		const bool late = who >= 0 && Len(s.f[who].off) > 22 * scale;
-		if (who >= 0 && (free && cg.time - s.last_step > (calm ? 60 : 20) || late))
+		{// the legs stand crossed and the animation does not: that cannot wait
+			const float have = Dot(now_at[0] - now_at[1], across(0)), want = Dot(world(joint[L_TALUS]) - world(joint[R_TALUS]), across(0));
+			if (have < 3 * scale && want > have + 3 * scale) for (int k = 0; k < 2; k++) if (far_[k] > 1.5f * scale && need[k] < 1) need[k] = 1;
+		}
+		int who = -1; float least = 1e9f; const float left = on_left(.10f);
+		if (need[0] >= 1 || need[1] >= 1) for (int k = 0; k < 2; k++)
+		{
+			const Foot& f = s.f[k]; if (f.steps || !f.held || need[k] < .55f) continue;
+			V to = beside(k, ahead(k, dur, .05f + dur * .45f), dur); to.z = 0;
+			V good = ahead(k, dur, .05f + dur * .45f); good.z = 0; const float missed = Len(to - good), stays = Len(now_at[1 - k] - own[1 - k]);
+			// does the way lead through the other leg
+			const V d = to - now_at[k], q = now_at[1 - k] - now_at[k]; const float n = Dot(d, d), u = n > 1 ? Clamp(Dot(q, d) / n, 0, 1) : 0, gap = Len(q - d * u);
+			const float round = gap < 7.5f * scale && u > .1f && u < .95f ? 7.5f * scale - gap : 0;
+			const float load = k ? 1 - left : left;
+			const float cost = missed * 1.4f + stays + round * 1.2f + load * load * 9 * scale + (s.last_foot == k && cg.time - s.last_step < 400 ? 4 * scale : 0) - Clamp(need[k], 0, 4) * 1.5f * scale;
+			if (cost < least) { least = cost; who = k; }
+		}
+		// the other one may leave the floor only when this one has nearly come down, and only if he would be torn apart
+		const bool late = who >= 0 && far_[who] > 24 * scale && !s.f[who].steps && s.f[1 - who].steps && s.f[1 - who].t > .7f * s.f[1 - who].dur;
+		if (who >= 0 && (free && cg.time - s.last_step > (calm ? 60 : 10) || late))
 		{
 			Foot& f = s.f[who]; const V A = world(joint[who ? R_TALUS : L_TALUS]);
-			f.steps = true; f.t = 0; f.from = A + f.off; f.from_turn = f.turn; f.held = false; f.way = Len(f.off) + speed * .2f;
-			f.dur = speed > 150 ? .15f : calm ? .24f : .2f;
-			if (c_debug->integer == 1) gi.Printf("feet %d %d: %s foot steps %.0f units, speed %.0f\n", cg.time, e->s.number, who ? "right" : "left", f.way, speed);
+			f.steps = true; f.t = 0; f.from = A + f.off; f.from_turn = f.turn; f.held = false; f.way = Len(f.off) + speed * .2f; f.dur = dur;
+			if (c_debug->integer == 1) gi.Printf("feet %d %d: %s foot steps %.0f units, speed %.0f, turns %.0f, weight on the left %.2f\n", cg.time, e->s.number, who ? "right" : "left", f.way, speed, s.spin, left);
 		}
+	}
+
+	// ---- no shin goes through the other one: the foot that carries less gives way
+	{
+		V p[2][2]; float up[2];                                          // knee and ankle of both (world)
+		for (int k = 0; k < 2; k++)
+		{
+			const int b = k ? R_TIBIA : L_TIBIA; p[k][0] = world(joint[b]) + (s.f[k].off + s.f[k].push) * .5f; p[k][1] = world(joint[b + 1]) + s.f[k].off + s.f[k].push;
+			up[k] = joint[b + 1].z + (s.f[k].steps ? 4 : 0);
+		}
+		V want[2]; float gap = 1e9f; V n; float low = 1;
+		for (int i = 0; i <= 6 && mode != OFF && mode != RUN; i++) for (int j = 0; j <= 6; j++)
+		{
+			const V d = p[0][0] + (p[0][1] - p[0][0]) * (i / 6.0f) - p[1][0] - (p[1][1] - p[1][0]) * (j / 6.0f); const float l = Len(d);
+			if (l < gap) { gap = l; n = d; low = (i + j) / 12.0f; }
+		}
+		const float least = 5.4f * scale; float k_ = 0;
+		if (gap < least)
+		{
+			const V h = across(0); n.z = 0; n = n * (1 / (gap > .3f ? gap : .3f)) * .5f + h; n = Unit(n); k_ = (least - gap) * (low > .5f ? 1.0f : 1.4f);
+			const int who = s.f[0].steps || !s.f[1].steps && up[0] > up[1] ? 0 : 1; want[who] = s.f[who].push + n * ((who ? -1.0f : 1.0f) * k_);
+			const float l = Len(want[who]), most = 10 * scale; if (l > most) want[who] = want[who] * (most / l);
+			want[1 - who] = s.f[1 - who].push * .9f;
+		}
+		else if (gap < least + 1.2f * scale) { want[0] = s.f[0].push; want[1] = s.f[1].push; }
+		for (int k = 0; k < 2; k++) s.f[k].push = s.f[k].push + (want[k] - s.f[k].push) * (1 - expf(-dt / (gap < least ? .03f : .12f)));
 	}
 
 	// ---- lean and dip: the hips go where the force comes from
 	{
-		const float most_p = mode == FIGHT ? 6.0f : 8.0f, most_r = 11.0f, lean = c_lean->value * (mode == OFF ? 0 : mode == WALK ? .3f : 1.0f);
+		const float most_p = mode == FIGHT ? 6.0f : 8.0f, most_r = 11.0f, lean = c_lean->value * (mode == OFF || mode == CLIP ? 0 : mode == WALK ? .3f : 1.0f);
 		const V a = dir_m(s.a);                                          // x left, y back
 		const float p = Clamp(RAD2DEG(atanf(-a.y / 800)) * .45f * lean, -most_p, most_p), r = Clamp(RAD2DEG(atanf(a.x / 800)) * .55f * lean, -most_r, most_r);
 		const float w0 = 13, z = .8f;
@@ -327,7 +421,7 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 	for (int k = 0; k < 2; k++)
 	{
 		const Foot& f = s.f[k]; const int b = k ? R_FEMUR : L_FEMUR;
-		aim[k] = joint[b + 2] + dir_m(f.off) * (1 / scale);
+		aim[k] = joint[b + 2] + dir_m(f.off + f.push) * (1 / scale);
 		if (f.steps) { const float u = Clamp(f.t / f.dur, 0, 1); aim[k].z += Clamp(1.6f + f.way * .11f, 1.6f, 5.0f) * 4 * u * (1 - u) * (1.15f - .3f * u); }
 		const V h = lean * joint[b]; const float flat = sqrtf((h.x - aim[k].x) * (h.x - aim[k].x) + (h.y - aim[k].y) * (h.y - aim[k].y));
 		const float own = Len(joint[b + 2] - joint[b]), reach = Clamp(own, full, (thigh + shin) * .999f);   // a leg the animation stretches may be as long
@@ -335,7 +429,7 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 	}
 	{
 		float want = need > 0 ? need : 0; if (mode == FIGHT && (s.f[0].steps || s.f[1].steps)) want += .9f;
-		{ const float most = mode == FIGHT ? 7.0f : 1.3f; want = want > most ? most : want; } s.drop += (want - s.drop) * (1 - expf(-dt / (want > s.drop ? .045f : .13f)));
+		{ const float most = mode == FIGHT ? 7.0f : mode == CLIP ? .6f : 1.3f; want = want > most ? most : want; } s.drop += (want - s.drop) * (1 - expf(-dt / (want > s.drop ? .045f : .13f)));
 	}
 	if (c_debug->integer == 8)
 	{
@@ -349,10 +443,13 @@ void MD_Feet_Pose(centity_t* cent, const float (*axis)[3], const float* origin)
 		const V H = hips * joint[b], K = hips * joint[b + 1], A = hips * joint[b + 2]; V T = aim[k];
 		V d = T - H; float D = Len(d); const V n = Unit(d); const float top = (thigh + shin) * .992f;
 		if (D > top) { D = top; T = H + n * D; }
-		V pole = K - H; pole = pole - n * Dot(pole, n); { V q = Turn(fin[b], { 0, -1, 0 }); q = q - n * Dot(q, n); pole = pole + Unit(q) * .8f; } pole = Unit(pole);
+		// which way the knee points: as in the animation, carried along with the leg as it swings to where the foot is (2 Jan 2027: it was
+		// measured against the new direction of the leg, and a foot far off its place pushed the knee out to the side), and half the way the foot is turned
+		const V n0 = Unit(A - H); V pole = K - H; pole = pole - n0 * Dot(pole, n0); { V q = Turn(fin[b], { 0, -1, 0 }); q = q - n0 * Dot(q, n0); pole = pole + Unit(q) * .8f; }
+		pole = Turn(From(n0, n), pole); pole = Turn(Axis({ 0, 0, 1 }, DEG2RAD(f.turn * .5f)), pole); pole = pole - n * Dot(pole, n); pole = Unit(pole);
 		// a foot far off its place: the knee swings round with it and never snaps to the other side
-		Foot& w = s.f[k]; const float far_off = Clamp(Len(f.off) / 5, 0, 1);
-		if (w.bent && far_off > 0) { V q = w.pole - n * Dot(w.pole, n); if (Len(q) > .1f) { q = Unit(q); const float u = 1 - expf(-dt / (.075f * far_off + .001f)); pole = Unit(q * (1 - u) + pole * u + Unit(Turn(fin[PELVIS], { 0, -1, 0 })) * (Dot(q, pole) < 0 ? .15f : 0)); pole = Unit(pole - n * Dot(pole, n)); } }
+		Foot& w = s.f[k]; const float far_off = Clamp(Len(f.off) / 5, 0, 1) * .45f;
+		if (w.bent && far_off > 0 && mode != CLIP) { V q = w.pole - n * Dot(w.pole, n); if (Len(q) > .1f) { q = Unit(q); const float u = 1 - expf(-dt / (.075f * far_off + .001f)); pole = Unit(q * (1 - u) + pole * u + Unit(Turn(fin[PELVIS], { 0, -1, 0 })) * (Dot(q, pole) < 0 ? .15f : 0)); pole = Unit(pole - n * Dot(pole, n)); } }
 		w.pole = pole; w.bent = true;
 		const float x = (thigh * thigh - shin * shin + D * D) / (2 * D), h2 = thigh * thigh - x * x; const V N = H + n * x + pole * (h2 > 0 ? sqrtf(h2) : 0);
 		const M m1 = About(From(K - H, N - H), H) * hips;                  // everything of the leg turns with the thigh

@@ -101,3 +101,6 @@ Linux, g++ and Python 3, under a minute. The result is byte for byte what lies i
 - Stances and gaits the moves start from and end in (`tools/clips/stances.tar.xz`), and Vader's walk: animators of Movie Duels (Dennis) and Raven Software.
 
 Not affiliated with Lucasfilm, Disney or Raven Software.
+
+## Legs (1 January 2027)
+`md_feet.cpp` decides the next step from where both feet stand: weight, turn of the body, whether the way leads across the other leg. Knees follow their feet, shins never pass through each other, and a walk or run out of a strike goes on from the foot that is in front (`MD_Loco_FirstStep`, called in `bg_panimate.c`). `tests/weight_legs.cfg` with `tests/legs.py` counts crossed legs, wrung knees and jumps. The patch for Jace in `patches/` is from before this: take the files in `source/`.

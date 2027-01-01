@@ -8325,6 +8325,7 @@ extern float BG_LedgeAnimSpeed(const gentity_t * gent, int anim);
 
 extern bool MD_Loco_Keeps(gentity_t* ent, int part, int anim); // md_loco.cpp
 extern float MD_Loco_Pace(gentity_t* ent, int anim, float speed);
+extern float MD_Loco_FirstStep(gentity_t* ent, int from, int anim);
 void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
 	const int set_anim_parts, int anim, const int set_anim_flags,
 	int* torso_anim_timer, int* legs_anim_timer,
@@ -8769,6 +8770,15 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
 			anim_current = static_cast<float>(anim_start) + pm_setAnimStartQ * static_cast<float>(anim_end - anim_start - 1);
 		}
 		pm_setAnimStartQ = -1.0f;
+	}
+
+	if (body_play && !body_on_anim_now && !body_match_tors_frame && !jet_blend_running && animSpeed > 0.0f)
+	{// weight mode: out of a strike or a stance the walk or run starts in the step his feet stand in, the arms with it (md_loco.cpp)
+		const float at = MD_Loco_FirstStep(gent, body_anim, anim);
+		if (at >= 0.0f && anim_start + at < anim_end)
+		{
+			anim_current = anim_start + at;
+		}
 	}
 
 	// PLAY ON THE TORSO

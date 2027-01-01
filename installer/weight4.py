@@ -96,9 +96,32 @@ def undo():
     for rel, k in ((SKEL, 'skel'), (FILM, 'film')):
         if k in s and size(rel) is not None: gone(rel); say('taken out: ' + rel)
     save({}); say('the game is as it was before, with weight mode 3. The copies stay in ' + BK)
+# ---- only the game file again (2 New legs.bat): the clips stay as they are
+LBK = J(GD, 'backup-before-new-legs')
+def legs_check():
+    if size(DLL) is None: raise Stop('%s was not found in %s' % (DLL, GD))
+    if not os.path.isfile(SRC): raise Stop('src_build18.zip is not in the folder above this one')
+    s, n = load(), size(DLL)
+    if not s.get('on') or n != s.get('dll'): raise Stop('StudioCore.dll is not the one of weight mode 4 (%d instead of %s bytes), something newer could get lost. Tell Claude: legs, other StudioCore %d' % (n, s.get('dll'), n))
+    base = json.load(open(J(HERE, 'install', 'base.json')))
+    with zipfile.ZipFile(SRC) as z: have = {i.filename.replace('\\', '/'): i.CRC for i in z.infolist()}
+    for k, c in base.items():
+        if have.get(k) != c: raise Stop('src_build18.zip is not the one this was made for (%s is different). Tell Claude: legs, other source' % k)
+    closed(); say('weight mode 4 is installed, the source is right')
+def legs():
+    closed(); new = J(HERE, 'out', DLL)
+    if not os.path.isfile(new) or os.path.getsize(new) < 5e6: raise Stop('out\\%s is missing' % DLL)
+    s = load(); d = J(LBK, DLL)
+    if not os.path.isfile(d): os.makedirs(LBK, exist_ok=True); shutil.copy2(J(GD, DLL), d + '.part'); os.replace(d + '.part', d); say('backup: backup-before-new-legs\\' + DLL)
+    shutil.copy2(new, J(GD, DLL + '.new')); put(J(GD, DLL + '.new'), DLL); s['dll'] = size(DLL); save(s); say('the new legs are in the game')
+def legs_undo():
+    closed(); s = load(); d = J(LBK, DLL)
+    if not os.path.isfile(d): raise Stop('there is no copy in ' + LBK)
+    if size(DLL) != s.get('dll'): raise Stop('StudioCore.dll was changed again after the new legs. Undo that one first')
+    shutil.copy2(d, J(GD, DLL + '.new')); put(J(GD, DLL + '.new'), DLL); s['dll'] = size(DLL); save(s); os.remove(d); say('the legs are as before')
 if __name__ == '__main__':
     code = 0; mode = sys.argv[1] if len(sys.argv) > 1 else 'check'
-    try: {'check': check, 'source': source, 'install': install, 'undo': undo}[mode]()
+    try: {'check': check, 'source': source, 'install': install, 'undo': undo, 'legs_check': legs_check, 'legs': legs, 'legs_undo': legs_undo}[mode]()
     except (Stop, clipsw.Bad) as e: say(); say('STOPPED: %s' % e); code = 1
     except OSError as e: say(); say('STOPPED: %s%s' % (e, '. The drive is full' if e.errno == 28 or getattr(e, 'winerror', 0) == 112 else '')); code = 1
     except MemoryError: say(); say('STOPPED: not enough memory. Close other programs and start this again'); code = 1

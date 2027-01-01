@@ -1278,6 +1278,18 @@ bool MD_Loco_LegsYaw(const centity_t* cent, float* yaw)
 
 void MD_Loco_AddStep(gentity_t* e, const int foot) { if (Loco* s = Of(e)) s->steps |= 1 << foot; }
 
+float MD_Loco_FirstStep(gentity_t* e, const int from, const int anim)
+{// 2 Jan 2027. Every cycle began with the left foot, whichever stood in front: after a strike he dragged one leg through the other
+	if (!Able(e) || !c_moves || !c_moves->integer || anim < 0 || anim >= MAX_ANIMATIONS || !(Kind(anim) & A_GAIT) || from >= 0 && from < MAX_ANIMATIONS && Kind(from) & A_GAIT) return -1;
+	if (e->client->ps.groundEntityNum == ENTITYNUM_NONE || e->client->ps.pm_flags & PMF_DUCKED) return -1;
+	Loco& s = *Of(e); if (s.state != NONE || !ValidAnimFileIndex(e->client->clientInfo.animFileIndex)) return -1;
+	const animation_t& a = level.knownAnimFileSets[e->client->clientInfo.animFileIndex].animations[anim];
+	if (!s.feet || s.foot_time != Now()) LookAtFeet(e, s);
+	const int k = InStep(s, a);
+	if (k >= 0 && c_debug->integer) gi.Printf("weight %d %d: %s goes on from his feet at %d of %d\n", Now(), e->s.number, animTable[anim].name, k, a.numFrames);
+	return static_cast<float>(k);
+}
+
 float MD_Loco_Pace(gentity_t* e, const int anim, const float speed)
 {
 	Cvars(); Load();

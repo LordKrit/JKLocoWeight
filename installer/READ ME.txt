@@ -34,3 +34,10 @@ NOT IN IT
 
 WHEN IT STOPS
   It says why in the window. log.txt and build_log.txt in this folder have the rest.
+
+NEW LEGS (1 January, 05:06: "check where the feet is to know what he has to move next")
+  Start      2 New legs.bat             (only the game file is built again, 5 to 15 minutes, close the game first)
+  Go back    Undo new legs.bat
+  Before every step he now looks where both feet stand, which leg carries him and how he turns, tries both feet and
+  takes the one that gets him into a good stand. He no longer steps across his own leg, lifts the leg he stands on or
+  turns a knee away from its foot. Out of a strike, a walk or run goes on from the foot that is in front.
