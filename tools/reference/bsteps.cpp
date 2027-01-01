@@ -1,0 +1,9 @@
+#include "mdl.h"
+#include "steps.h"
+#include <string>
+int main(int c,char**v){std::map<std::string,Sum>T;bool all=getenv("ALL");for(int k=1;k<c;k++){Mdl m;if(!m.open(v[k]))continue;auto B=[&](const char*n){return m.ix[std::string("ValveBiped.Bip01_")+n];};int th[2]={B("L_Thigh"),B("R_Thigh")},ca[2]={B("L_Calf"),B("R_Calf")},fo[2]={B("L_Foot"),B("R_Foot")},to[2]={B("L_Toe0"),B("R_Toe0")};std::string who=v[k];who=who.substr(who.find("anims_")+6);who=who.substr(0,who.find('.'));if(who=="yoda")continue;
+ for(size_t a=0;a<m.a.size();a++){auto&A=m.a[a];if(A.nf<14)continue;std::string n=A.n,kind=n.find("Dodge")!=n.npos?"dodge":n.find("@E_")!=n.npos?"emote":n.find("LandingStrike_Land")!=n.npos?"landing":n.find("Strike")!=n.npos&&n.find("Jump")==n.npos?"strike":n.find("Idle")!=n.npos?"stand":"";if(kind.empty())continue;
+  std::vector<SF>F;std::vector<V>p;std::vector<Q>r;double ox=0,oy=0,fl=2.9;int st=0;V last[2];for(int f=0;f<A.nf-1;f++){if(!m.pose(a,f,p,r))break;m.world(p,r);double L=len(p[th[0]]-p[ca[0]])+len(p[ca[0]]-p[fo[0]]);double z[2];for(int s=0;s<2;s++)z[s]=std::min<double>(p[to[s]].z,p[fo[s]].z-fl);double fz=std::min(z[0],z[1]);if(f){if(z[st]-z[1-st]>.04*L)st=1-st;V d=p[to[st]]-last[st];double d2=len(p[to[1-st]]-last[1-st]);(void)d2;ox-=d.x;oy-=d.y;}
+   SF x;V h=(p[th[0]]+p[th[1]])*.5;x.hx=(h.x+ox)/L;x.hy=(h.y+oy)/L;x.hz=(h.z-fz-fl)/L;for(int s=0;s<2;s++){last[s]=p[to[s]];x.bx[s]=(p[to[s]].x+ox)/L;x.by[s]=(p[to[s]].y+oy)/L;x.low[s]=(z[s]-fz)/L;V t=p[to[s]]-p[fo[s]];x.pit[s]=asinf((t.z+fl)/len(t))*57.3;x.yaw[s]=atan2f(t.y,t.x)*57.3;}F.push_back(x);}
+  for(auto&t:steps(F)){T[kind].add(t,0);T[who+" "+kind].add(t,0);if(all)printf("%-36s %c %2d-%2d len %.2f up %.2f at %.2f w %.2f>%.2f pitch %.0f..%.0f turn %.0f hips %.2f>%.2f\n",n.c_str(),t.s?'R':'L',t.a,t.b,t.len,t.up,t.at,t.w0,t.w1,t.pmin,t.pmax,t.turn,t.hz0,t.hz1);}}}
+ Sum::head();for(auto&[n,s]:T)s.row(n.c_str());}

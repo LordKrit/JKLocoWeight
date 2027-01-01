@@ -35,6 +35,9 @@ bool MD_Loco_LegsYaw(const centity_s* cent, float* yaw);                // stops
 int MD_Loco_Steps(const centity_s* cent);                               // feet that came down since the last call: 1 left, 2 right
 bool MD_Loco_OwnsLegs(int ent_num);
 int MD_Loco_Down(int ent_num);                                         // the feet that stand in our clip just now: 1 left, 2 right
+int MD_Loco_Clip(int ent_num);                                         // which of our clips has the legs, from 1; 0 none
+bool MD_Loco_Fades(int ent_num);                                       // one of our clips is being faded out of his legs just now
+float MD_Loco_Lag(int ent_num);                                        // units a second he goes faster than the steps of the clip (0: it keeps up)
 // He comes to a stand in one of our clips, or has just done so (2 Jan 2027: every stop ended in one and the same stance of the capture, and
 // his own of the game is another one: the last steps go to where his own stance has the feet)
 struct MD_Arrival

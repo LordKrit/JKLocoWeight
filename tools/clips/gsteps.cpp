@@ -1,0 +1,14 @@
+// gsteps gla dir sets : steps of our clips in the same measure as bf2/bsteps (leg lengths), after legfix
+#include "legfix.h"
+#include "../reference/steps.h"
+int main(int ac,char**av){Rig R;if(!R.load(av[1]))return 1;const Sole&S=sole(R);std::map<std::string,Sum>T;double LL=R.fem+R.tib;bool all=getenv("ALL");bool raw=getenv("RAW");std::string a=av[3];size_t p=0;std::vector<std::string>sets;while(p<=a.size()){size_t q=a.find(',',p);if(q==std::string::npos)q=a.size();sets.push_back(a.substr(p,q-p));p=q+1;}
+ struct P{std::vector<double>k,kf,fh,hip,sep;};std::map<std::string,P>TP;
+ for(auto&set:sets){FILE*f=fopen((std::string(av[2])+"/"+set+".loco").c_str(),"rb");if(!f)continue;auto i4=[&]{int v;if(fread(&v,4,1,f)!=1)exit(3);return v;};int G=i4();for(int g=0;g<G;g++){char nm[16];int m[4];if(fread(nm,16,1,f)!=1)return 3;
+  i4();int N=i4();if(fread(m,4,4,f)!=4)return 3;std::vector<float>c[3];for(auto&v:c){v.resize(N);if(fread(v.data(),4,N,f)!=(size_t)N)return 3;}std::vector<Fr>F(N);if(fread(F.data(),sizeof(Fr),N,f)!=(size_t)N)return 3;if(N<4)continue;
+  if(!raw)legfix(R,set,nm,F,{c[0],c[1],c[2]},m);
+  std::vector<SF>X;for(int i=0;i<N;i++){Fr&r=F[i];double an=c[2][i]*DEG;auto W=[&](V b){double fo=-b.y;return V{c[1][i]+b.x*cos(an)+fo*sin(an),c[0][i]-b.x*sin(an)+fo*cos(an),b.z};};SF x;V h0=(R.J(r,LF)+R.J(r,RF))*.5,h=W(h0);x.hx=h.x/LL;x.hy=h.y/LL;x.hz=(h0.z-FLOOR-4.2)/LL;V hv=R.J(r,LF)-R.J(r,RF);double hy=atan2(hv.y,hv.x)/DEG;
+   for(int k=0;k<2;k++){int A=k?RA:LA;Q g2=r.w[A].q*S.FL[k];V j=R.J(r,A),b=W(j+g2*S.ball),d=g2*V{0,-1,0};x.bx[k]=b.x/LL;x.by[k]=b.y/LL;x.low[k]=(j.z+sole_low(S,k,r.w[A].q)-FLOOR)/LL;x.pit[k]=asin(cl(d.z,-1,1))/DEG;V l=g2*V{1,0,0};double y=atan2(l.y,l.x)/DEG;x.yaw[k]=y-c[2][i];
+    if(x.low[k]<.03){P&t=TP[nm];V H=R.J(r,k?RF:LF),K=R.J(r,(k?RF:LF)+2);t.k.push_back(180-acos(cl(dot(H-K,j-K)/len(H-K)/len(j-K),-1,1))/DEG);V n_=nrm(j-H),kn=(K-H)-n_*dot(K-H,n_),fd=ax({0,0,1},y*DEG)*V{0,-1,0};fd=fd-n_*dot(fd,n_);if(len(kn)>.6)t.kf.push_back(atan2(dot(cross(fd,kn),n_),dot(fd,kn))/DEG*(k?1:-1));t.fh.push_back(lf_wrap(y-hy)*(k?-1:1));t.hip.push_back(x.hz);V e=R.J(r,LA)-R.J(r,RA);t.sep.push_back(hypot(e.x,e.y)/LL);}}X.push_back(x);}
+  for(auto&t:steps(X)){T[nm].add(t,0);if(all)printf("%-6s %-9s %c %2d-%2d len %.2f up %.2f at %.2f w %.2f>%.2f pitch %.0f..%.0f turn %.0f\n",set.c_str(),nm,t.s?'R':'L',t.a,t.b,t.len,t.up,t.at,t.w0,t.w1,t.pmin,t.pmax,t.turn);}}fclose(f);}
+ Sum::head();for(auto&[n,s]:T)s.row(n.c_str());auto q=[](std::vector<double>v,double p){if(v.empty())return double(NAN);std::sort(v.begin(),v.end());return v[size_t(p*(v.size()-1)+.5)];};
+ printf("\n%-10s| knee bend      | knee off toes  | foot off hips  | hip height/leg    | feet apart\n","");for(auto&[n,t]:TP){printf("%-10s|",n.c_str());for(auto*v:{&t.k,&t.kf,&t.fh})printf(" %4.0f %4.0f %4.0f |",q(*v,.1),q(*v,.5),q(*v,.9));for(auto*v:{&t.hip,&t.sep})printf(" %5.2f %5.2f %5.2f |",q(*v,.1),q(*v,.5),q(*v,.9));puts("");}}

@@ -89,6 +89,18 @@ inline void legfix(const Rig&R,const std::string&set,const std::string&n,std::ve
     if(b<N)for(int n=1;n<=2&&b-n>=a;n++){V q=wb(b-n)-wb(b);q.z=0;double d=len(q),m=n==1?4:12;if(d>m){V g=wb(b-n)-q*(1-m/d);g=B(b-n,g)-ballp(s,b-n);T[s][b-n].p.x+=g.x;T[s][b-n].p.y+=g.y;}}
     for(int j=a;j<b;j++){double d=1e9;if(a>0){V q=wb(j)-wb(a-1);d=std::min(d,hypot(q.x,q.y));}if(b<N){V q=wb(j)-wb(b);d=std::min(d,hypot(q.x,q.y));}if(d>1e8)d=0;double want=std::min(1.9,.3*d),low=T[s][j].p.z+sole_low(SO,s,T[s][j].q)-FLOOR;up[j]=std::max(0.,want-low);}a=b;}
   for(int j=0;j<N;j++)if(!T[s][j].c){double x=0,w=0;for(int k=-2;k<=2;k++){int q=std::clamp(j+k,0,N-1);double e=exp(-.5*k*k);x+=up[q]*e;w+=e;}T[s][j].p.z+=std::max(x/w,up[j]*.7);}}
+ // how DICE's heroes put their feet (Battlefront 2, measured 1 January 2027 with tools/clips/bf2): the heel comes off first while the ball still stands,
+ // 25-30 degrees in a full step, about 10 in a small one, then the toes come up a little and the foot lands nearly flat; and it skims the floor, 0.04-0.07 of its way
+ if(!air&&!rolls&&!is("run")&&!is("fast")&&n!="walk"&&!is("cwalk"))for(int s=0;s<2;s++){std::vector<double>ad(N,0),ht(N,-1);auto pitch=[&](int j){return asin(cl(((T[s][j].q*SO.FL[s])*V{0,-1,0}).z,-1,1))/DEG;};
+  for(int a=0;a<N;){if(T[s][a].c){a++;continue;}int b=a;while(b<N&&!T[s][b].c)b++;if(a>0&&b<N&&b-a>=3){V q=W(b,ballp(s,b))-W(a-1,ballp(s,a-1));double d=hypot(q.x,q.y);if(d>2.5&&d<48){
+    double dn=std::clamp(1.1*d,4.,26.),up=std::clamp(.35*d,0.,8.),mn=0,mx=-90;int L=b-a+1;for(int j=std::max(0,a-2);j<=b;j++){double u=double(j-a+1)/L;if(u<.6)mn=std::min(mn,pitch(j));else mx=std::max(mx,pitch(j));}
+    double x=std::max(0.,dn+mn),y=mx<up&&mx>-12?std::min(up-mx,up):0;const double pre=-2.5/L;
+    for(int j=std::max(0,a-3);j<b;j++){if(j<a&&!T[s][j].c)continue;double u=double(j-a+1)/L;double g=u<.22?ss((u-pre)/(.22-pre)):1-ss((u-.22)/.45),h=ss((u-.5)/.25)*(1-ss((u-.78)/.22));ad[j]+=-x*g+y*h;if(j>=a){double c=std::min(2.9,.5+.045*d);ht[j]=c*(u<.45?ss(u/.45):1-.85*ss((u-.45)/.55));}}}}a=b;}
+  // who goes forward or sideways never lands on his toes (theirs: -12 to 0 degrees); going backward the toes do come first
+  if(!is("bst"))for(int b=1;b<N;b++){if(!T[s][b].c||T[s][b-1].c)continue;int a=b;while(a>0&&!T[s][a-1].c)a--;int e=b;while(e<N&&T[s][e].c)e++;const int L=b-a,M=e-b;if(a<1||L<3)continue;
+   for(int j=a;j<e;j++){double k=j<b?ss((double(j-a)/L-.3)/.65):e>=N?1:1-ss((double(j-b)/M-.35)/.4);if(k<=0)continue;double lo=-80+72*k,p=pitch(j)+ad[j];if(p<lo)ad[j]+=lo-p;}}
+  for(int j=0;j<N;j++){if(fabs(ad[j])>.05){V bl=ballp(s,j);Q q=T[s][j].q;V ya=ax({0,0,1},T[s][j].yaw*DEG)*V{1,0,0};Q p=ax(ya,ad[j]*DEG);{V f2=((p*q)*SO.FL[s])*V{0,-1,0};double now=asin(cl(f2.z,-1,1))/DEG,was=pitch(j);if((now-was)*ad[j]<0)p=ax(ya,-ad[j]*DEG);}T[s][j].q=nq(p*q);T[s][j].p=bl-(T[s][j].q*SO.FL[s])*SO.ball;}
+   if(ht[j]>=0){double low=T[s][j].p.z+sole_low(SO,s,T[s][j].q)-FLOOR;if(low>ht[j])T[s][j].p.z-=low-ht[j];else if(low<ht[j]*.6)T[s][j].p.z+=ht[j]*.6-low;}}}
  // the side steps were captured from people who crouch for a ball: he stands taller, as far as both legs allow
  std::vector<double>tall(N,0);if(way){std::vector<double>h(N);for(int i=0;i<N;i++){double m=5;for(int s=0;s<2;s++){V H=R.J(F[i],s?RF:LF),D=T[s][i].p-H;double L=(R.fem+R.tib)*.955,xy=hypot(D.x,D.y);m=std::min(m,(xy<L?sqrt(L*L-xy*xy):0)+D.z);}h[i]=std::max(0.,m);}
   std::vector<double>g(N);for(int i=0;i<N;i++){g[i]=1e9;for(int k=-3;k<=3;k++)g[i]=std::min(g[i],h[std::clamp(i+k,0,N-1)]);}for(int i=0;i<N;i++){double x=0,w=0;for(int k=-6;k<=6;k++){double e=exp(-.5*k*k/6.);x+=g[std::clamp(i+k,0,N-1)]*e;w+=e;}tall[i]=x/w;}}
@@ -100,7 +112,7 @@ inline void legfix(const Rig&R,const std::string&set,const std::string&n,std::ve
   for(int s=0;s<2;s++){int a=s?RF:LF,A=a+3;if(a+3!=(s?RA:LA))A=s?RA:LA;R.ik(f,a,a+2,A,T[s][i].p);f.w[A].q=T[s][i].q;f.w[A].t=f.w[a+2]*R.p[A]-f.w[A].q*R.p[A];
    // the knee over the foot
    V H=R.J(f,a),K=R.J(f,a+2),E=R.J(f,A),n_=nrm(E-H);V k=(K-H)-n_*dot(K-H,n_),fd=f.w[A].q*V{0,-1,0};V fl=ax({0,0,1},T[s][i].yaw*DEG)*V{0,-1,0};(void)fd;fl=fl-n_*dot(fl,n_);if(len(k)>.4&&len(fl)>.1){double an=atan2(dot(cross(fl,k),n_),dot(fl,k))/DEG,lim=only?180:16,w2=ss((len(k)-.4)/2.);double st=0;{V H0=R.J(O[i],a),K0=R.J(O[i],a+2),E0=R.J(O[i],A),n0=nrm(E0-H0);V k0=(K0-H0)-n0*dot(K0-H0,n0),f0=ax({0,0,1},yaw(O[i].w[A].q)*DEG)*V{0,-1,0};f0=f0-n0*dot(f0,n0);st=atan2(dot(cross(f0,k0),n0),dot(f0,k0))/DEG;}
-     double L2=std::max(lim,fabs(st)*w*(to||from));double a2=lf_soft(an,-L2,L2,5);if(fabs(an-a2)>.2){Q r=ax(n_,(a2-an)*DEG*w2*edge);for(int b:{a,a+1,a+2}){f.w[b].q=nq(r*f.w[b].q);f.w[b].t=H+r*(f.w[b].t-H);}f.w[A].t=f.w[a+2]*R.p[A]-f.w[A].q*R.p[A];}}
+     double L2=std::max(lim,fabs(st)*w*(to||from)),in=only?180:std::max(way?22.:16.,L2*(L2>lim)),ou=only?180:std::max(5.,L2*(L2>lim));double a2=s?lf_soft(an,-in,ou,5):lf_soft(an,-ou,in,5);if(fabs(an-a2)>.2){Q r=ax(n_,(a2-an)*DEG*w2*edge);for(int b:{a,a+1,a+2}){f.w[b].q=nq(r*f.w[b].q);f.w[b].t=H+r*(f.w[b].t-H);}f.w[A].t=f.w[a+2]*R.p[A]-f.w[A].q*R.p[A];}}
    f.c[s]=T[s][i].c;
    f.w[a+1]=f.w[a];for(int b=0;b<NB;b++)if(b!=A&&R.under(b,A)){f.w[b].q=f.w[A].q;f.w[b].t=f.w[A].t;}}
   facefix(f);}

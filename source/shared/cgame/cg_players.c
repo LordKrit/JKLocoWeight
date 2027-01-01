@@ -10097,7 +10097,7 @@ qboolean CG_TurnInPlace(void* ghl, const entityState_t * cent, const int time, c
 	if (!st.dir)
 	{
 		const float off = AngleSubtract(view, st.legsYaw);
-		if (fabsf(off) > start_at)
+		if (fabsf(off) > start_at && !MD_Loco_Fades(num)) // (weight mode: its last clip fades out first, or the legs jump to the end of that)
 		{
 			const int clip = off > 0.0f ? st.left : st.right;
 			const animation_t& anim = level.knownAnimFileSets[gent->client->clientInfo.animFileIndex].animations[clip];

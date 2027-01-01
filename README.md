@@ -121,3 +121,19 @@ Checks: `tools/clips/soles.cpp` (clips), `tests/soles_level.py` (the game).
 - Clips (`legfix.h`): a foot on its way is lifted, the further from both its stands the higher; it slows down before it lands; a foot that has stopped stands flat with its heel down; somebody who does not run or jump always has a foot on the floor; side steps are taller and at most 28 units wide; in the end he stands over both feet.
 - Game (`md_feet.cpp`): a foot that stands in our clip is held to its spot in the world by its ball, up to 9 units off the clip, and lets go little by little; no point of the sole goes below the floor, also while two moves blend; one small step when he has stopped and a foot is off its place; the ankle height comes from the skeleton (Grievous 7.3, super battle droid 2.3, all others 4.2).
 - Checks: `hover.cpp`, `afloat.cpp`, `bal.cpp` (clips), `tests/feet_lock.py`, `feet_pop.py`, `feet_end2.py`, `feet_pass.py` (the game, one character, `md_weightDebug 6`).
+
+### Third pass: steps as DICE's heroes make them
+Measure: the hero animations of Star Wars Battlefront II (2017), read out of a Source `.mdl` conversion with `tools/reference` (the reader only, none of the animations are here). The conversion holds no walks, runs, starts or stops and its timing is not reliable, so only poses were taken: 105 steps in strikes, 80 in emotes, standing feet of ten heroes.
+
+| per leg length | DICE | before | now |
+|---|---|---|---|
+| a turning foot is lifted | .05 of the step | .09 | .06 |
+| heel first, turning on the spot | 25 degrees | 0 | 25 |
+| the foot lands at | -3 degrees | up to -45 (walk stop) | about -8 |
+| knee against the toes, side steps | 9 inside | 15 outside | 5 outside at most |
+| hips between the feet at the landing, strikes | .50 | .43 | .50 |
+
+- Clips: the last block of `legfix.h` (heel, lift, landing). `gsteps.cpp` measures the clips, `tests/feet_steps.py` the game, both like `bsteps.cpp`.
+- One move into the next (`md_feet.cpp`): what was added to feet and hips in the last picture stays and runs out, a foot on its way keeps its speed (after D. Bollo, *High Performance Animation in Gears of War 4*, SIGGRAPH 2017), a foot leaves the floor slowly, no leg swings faster than 420 units a second. Worst jump of a foot in one picture, seven characters: 8.0-15.2 units before, 4.5-9.9 now. `tests/feet_jumps.py`.
+- `MD_Loco_Lag`: where he goes faster than the clip can step, the next foot lands further ahead.
+- `cg_players.c`: the game's turn in place waits until a clip of ours has faded out (`MD_Loco_Fades`).

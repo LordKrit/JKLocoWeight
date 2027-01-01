@@ -77,6 +77,7 @@ namespace
 		bool own[2] = {};                                                // legs, upper body
 		int blend[2] = {};                                               // until then Ghoul2 blends, the anim is not set again
 		int shown[2] = { -1, -1 };
+		int back_until[2] = {}, back_anim[2] = { -1, -1 };               // the game's animation fades in until then: set a second time it would jump there at once
 		float yaw = 0;                                                   // heading of a stop or of the run after a turn
 		float v0 = 0;
 		float turn_from = 0, turn_total = 0, turn_base = 0;
@@ -463,7 +464,7 @@ namespace
 		if (a.numFrames <= 0 || !a.frameLerp) return;
 		CGhoul2Info* g = &e->ghoul2[e->playerModel];
 		const int now = Now(), timer = part ? ps.torsoAnimTimer : ps.legsAnimTimer;
-		const float speed = 50.0f / a.frameLerp;
+		float speed = 50.0f / a.frameLerp;
 		int from = a.firstFrame, to = a.firstFrame + a.numFrames;
 		float at = -1;
 		if (speed < 0) { const int t = from; from = to; to = t; }
@@ -473,12 +474,15 @@ namespace
 			at = to - 1 - left;
 			if (at < from) at = static_cast<float>(from);
 			if (at > to - 1.001f) at = a.numFrames > 1 ? to - 1.001f : static_cast<float>(from);
+			// Ghoul2 stops fading in the moment an animation that plays once reaches its last frame: it must not get there before the fade is over
+			const float need = blend / 50.0f * speed + 1.5f; if (speed > 0 && blend > 0 && to - 1 - at < need) { at = to - 1 - need; if (at < from) { at = static_cast<float>(from); speed *= ((to - 1 - from - .5f) / need > .02f ? (to - 1 - from - .5f) / need : .02f); } }
 		}
 		else if (instep && (!part || ps.torsoAnim == ps.legsAnim || Kind(anim) & A_GAIT)) { const int k = InStep(s, a); if (k >= 0) at = static_cast<float>(from + k); if (k >= 0 && !part && c_debug->integer) gi.Printf("weight %d %d: into %s at %d\n", now, e->s.number, animTable[anim].name, k); }
 		const int flags = (a.loopFrames != -1 ? BONE_ANIM_OVERRIDE_LOOP : BONE_ANIM_OVERRIDE_FREEZE) | (blend > 0 ? BONE_ANIM_BLEND : 0);
 		gi.G2API_SetAnimIndex(g, G_AnimGLAOffset(set, a.glaIndex) + CS_GlaOffset(e));
 		gi.G2API_SetBoneAnimIndex(g, part ? e->lowerLumbarBone : e->rootBone, from, to, flags, speed, now, at, blend);
 		if (part && e->motionBone != -1) gi.G2API_SetBoneAnimIndex(g, e->motionBone, from, to, flags, speed, now, at, blend);
+		s.back_until[part] = now + blend; s.back_anim[part] = anim;
 		PM_KeepBlend(e->s.number, part, now + blend);                     // (a new speed of the run would set it again and cut the blend off)
 	}
 	// where the feet are, seen from the body: forward, left, up, in the clips' units
@@ -690,6 +694,16 @@ bool MD_Loco_Arrives(gentity_t* e, MD_Arrival* a)
 	return true;
 }
 int MD_Loco_Down(const int n) { return MD_Loco_OwnsLegs(n) && st_[n].state != S_AIR ? st_[n].down : 0; }
+bool MD_Loco_Fades(const int n) { return n >= 0 && n < MAX_GENTITIES && st_[n].state == NONE && st_[n].back_until[0] > Now() && st_[n].back_until[0] - Now() < 500; }
+int MD_Loco_Clip(const int n) { return MD_Loco_OwnsLegs(n) ? st_[n].clip + 1 : 0; }
+float MD_Loco_Lag(const int n)
+{/* A clip plays at most about twice as fast. Who goes faster than that has to take longer steps, or his feet drag over the floor (1 January 2027;
+	what Unreal calls stride warping).  md_feet.cpp sets the foot that is in the air down further ahead. */
+	if (!MD_Loco_OwnsLegs(n) || st_[n].clip < 0 || !st_[n].set || !g_entities[n].client) return 0;
+	const Loco& s = st_[n]; if (s.state != S_GO && s.state != S_START && s.state != S_STOP && s.state != S_REV) return 0;
+	const playerState_t& ps = g_entities[n].client->ps; const float sc = Scale(&g_entities[n]), v = sqrtf(ps.velocity[0] * ps.velocity[0] + ps.velocity[1] * ps.velocity[1]);
+	const float d = v - SpeedAt(s.set->c[s.clip], s.f) * sc * s.rate; return v < 50 * sc || d < 0 ? 0 : d;
+}
 bool MD_Loco_OwnsLegs(const int n) { return n >= 0 && n < MAX_GENTITIES && st_[n].state != NONE && st_[n].own[0]; }
 
 // ---------------------------------------------------------------------------
@@ -918,6 +932,11 @@ void MD_Loco_Move(const float* wishdir, float wish)
 bool MD_Loco_Keeps(gentity_t* e, const int part, const int anim)
 {
 	Loco* s = Of(e);
+	if (s && s->who == e && !s->own[part] && e->client && e->health > 0 && anim == s->back_anim[part] && Now() < s->back_until[part] && s->back_until[part] - Now() < 500)
+	{
+		const playerState_t& ps = e->client->ps; if ((part ? ps.torsoAnim : ps.legsAnim) == anim) return true;      // it runs already, and softly
+	}
+	if (s && !s->own[part]) s->back_anim[part] = -1;
 	if (!s || s->who != e || s->state == NONE || !s->own[part]) return false;
 	if (Kind(anim) && level.time - s->time < 300 && e->health > 0) return true;
 	s->own[part] = false; s->shown[part] = -1; s->blend[part] = 0;       // a strike, a block, a hit: his own animation, blended from where he is

@@ -57,3 +57,11 @@ STRAIGHT LEGS (1 January, 13:16: "the foot and knee seems bent, same with jump",
   The captured roll has level soles too. Grievous and the super battle droid: the foot layer knows their higher ankles now.
   Grievous with four arms: the clips are made for his own bones now, not copied turn by turn from the human skeleton.
   Battle droids always move as droids. Drawing the saber and the game's own jumps are not touched.
+  Third pass (14:51, with your Battlefront 2 animations as the measure): your pack has no walks, runs, starts or stops, but 185 steps in
+  strikes and emotes. How the heroes put their feet there is the rule for ours now: the heel comes off first (25 degrees in a big
+  step), the foot skims the floor (half as high as before), lands flat, never on the toes, and the hips stay between the feet.
+  In side steps the knee stands over the foot, before it stood outside of it.
+  When one move goes into the next, legs and hips go on from where they are and as fast as they were. Before, a foot could jump
+  15 units in one picture, above all when he moved off again out of a stop.
+  Where he is faster than the clip can step, the next foot lands further ahead instead of dragging.
+  Turning on the spot: the legs no longer snap at the end of the turn. Nothing of the BF2 files is in this package.
