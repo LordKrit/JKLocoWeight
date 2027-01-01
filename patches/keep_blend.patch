@@ -1,0 +1,16 @@
+--- a/shared/game/bg_panimate.c
++++ b/shared/game/bg_panimate.c
+@@ -8211,4 +8211,13 @@
+ // the same anim again (a speed change, a frame sync) before this time.
+ static int pm_legsBlendEnd[MAX_GENTITIES];
+ static int pm_torsoBlendEnd[MAX_GENTITIES];
++
++// weight mode (md_loco.cpp): it has just given this half of the body back with a blend of its own, which has to run to its end
++void PM_KeepBlend(const int ent_num, const int part, const int until)
++{
++	if (ent_num >= 0 && ent_num < MAX_GENTITIES)
++	{
++		(part ? pm_torsoBlendEnd : pm_legsBlendEnd)[ent_num] = until;
++	}
++}
+ 

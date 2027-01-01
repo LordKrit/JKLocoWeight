@@ -9,6 +9,10 @@ stands. Without the file, or on a skeleton without the frames, everything is as 
   md_weight       how heavy (0 off, 1 normal, up to 3)
   md_weightStop   0 short stops in the game, full ones in film mode (rmd_film); 1 always short; 2 always full
   md_weightMoves  0 only the momentum, the game's own animations
+
+Version 4 (1 Jan 2027): everybody on the shared skeleton, high jumps with two landings, a captured roll (asked for, or out of a deep
+fall), people with guns (only the legs are ours), skeletons of their own (super battle droid, Grievous with four arms) and the ones of
+the Film Duels: ext_data/md_loco_more.bin says where our frames lie in those.
 ===========================================================================
 */
 #pragma once

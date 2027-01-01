@@ -8212,6 +8212,15 @@ static int PM_RightFootStepFrame(const gentity_t * gent, const int first, const 
 static int pm_legsBlendEnd[MAX_GENTITIES];
 static int pm_torsoBlendEnd[MAX_GENTITIES];
 
+// weight mode (md_loco.cpp): it has just given this half of the body back with a blend of its own, which has to run to its end
+void PM_KeepBlend(const int ent_num, const int part, const int until)
+{
+	if (ent_num >= 0 && ent_num < MAX_GENTITIES)
+	{
+		(part ? pm_torsoBlendEnd : pm_legsBlendEnd)[ent_num] = until;
+	}
+}
+
 // (DH 2026-12-06) whether the blend into the legs' anim still runs: PM_JetPackAnim waits for it before the next
 // direction (a new blend dropped the running one - the body jumped back to the full old pose and blended again). A time
 // from an earlier level (the array outlives it) is ignored: no blend is longer than 2 s.

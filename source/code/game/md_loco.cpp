@@ -14,6 +14,7 @@ Movie Duels weight mode, see md_loco.h (31 Dec 2026)
 #include "md_feet.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -33,6 +34,7 @@ extern qboolean PM_SaberInBrokenParry(int move);
 extern qboolean PM_SaberInBounce(int move);
 extern qboolean PM_SaberInDeflect(int move);
 extern bool in_camera;
+extern void PM_KeepBlend(int ent_num, int part, int until);          // bg_panimate.c
 extern stringID_table_t animTable[];
 
 namespace
@@ -43,12 +45,15 @@ namespace
 	struct Frame { float fw, sd, yaw, foot[2][3]; int down; };           // travel, feet (forward, left, up), standing feet
 	struct Clip { bool loop = false; int way = 0; int first = 0, n = 0, m[4] = {}; const Frame* f = nullptr; };
 	enum { RUN, FAST, START, STOP_A, STOP_B, HARD_A, HARD_B, WSTOP_A, WSTOP_B, PIV_A, PIV_B, TURN_L, TURN_R, C_DOWN, C_UP, JUMP, LEAP,
-		SGO_L, SGO_R, SSTOP_LA, SSTOP_LB, SSTOP_RA, SSTOP_RB, SREV_L, SREV_R, BGO, BSTOP_A, BSTOP_B, WGO, CLIPS };
+		SGO_L, SGO_R, SSTOP_LA, SSTOP_LB, SSTOP_RA, SSTOP_RB, SREV_L, SREV_R, BGO, BSTOP_A, BSTOP_B, WGO, HJUMP, HLAND, HDEEP, C_ROLL, CLIPS };
 	const char* const clip_names[CLIPS] = { "run", "fast", "start", "stopa", "stopb", "harda", "hardb", "wstopa", "wstopb", "piva", "pivb",
 		"turnl", "turnr", "cdown", "cup", "jump", "leap",
-		"sstartl", "sstartr", "sstopla", "sstoplb", "sstopra", "sstoprb", "srevl", "srevr", "bstart", "bstopa", "bstopb", "wstart" };
-	constexpr int clip_way[CLIPS] = { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 1,2,1,1,2,2,1,2,3,3,3,0 };    // forward, to his left, right, backward
-	struct Set { char name[16] = {}; Clip c[CLIPS]; float heavy = 1, cap = 1.45f, top = 0; };
+		"sstartl", "sstartr", "sstopla", "sstoplb", "sstopra", "sstoprb", "srevl", "srevr", "bstart", "bstopa", "bstopb", "wstart",
+		"hjump", "hland", "hdeep", "roll" };
+	constexpr int clip_way[CLIPS] = { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 1,2,1,1,2,2,1,2,3,3,3,0, 0,0,0,0 };    // forward, to his left, right, backward
+	struct Set { char name[16] = {}; Clip c[CLIPS]; float heavy = 1, cap = 1.45f, top = 0;
+		bool legs = false;                                               // only the legs are ours: the arms hold a gun
+		bool rolls = true; };                                            // rolls off a deep fall when he runs on
 
 	std::vector<Frame> frames;
 	// the game's own runs, walks and sprints: where the feet are in every frame (* 64)
@@ -59,7 +64,8 @@ namespace
 	int base_frame = 0, total_frames = 0;
 	bool tried = false;
 
-	enum State { NONE, S_RUN, S_START, S_STOP, S_PIVOT, S_AIR, S_LAND, S_CROUCH, S_TURN, S_GO, S_REV };   // S_GO: first steps to the side or back, S_REV: from one side to the other
+	struct Other;
+	enum State { NONE, S_RUN, S_START, S_STOP, S_PIVOT, S_AIR, S_LAND, S_CROUCH, S_TURN, S_GO, S_REV, S_ROLL };   // S_GO: first steps to the side or back, S_REV: from one side to the other, S_ROLL: a roll, asked for or out of a deep fall
 	struct Loco
 	{
 		const gentity_t* who = nullptr;
@@ -67,7 +73,7 @@ namespace
 		const Set* set = nullptr;
 		State state = NONE;
 		int clip = 0;
-		int brake_at = 0, brake_t = 0; float hop_v = 0, hop_yaw = 0, air_x = 0, air_y = 0, air_z = 0; int air_at = 0; float f = 0, rate = 1, aim = 1;
+		int brake_at = 0, brake_t = 0; float hop_v = 0, hop_yaw = 0, air_x = 0, air_y = 0, air_z = 0; int air_at = 0; float f = 0, rate = 1, aim = 1; bool tumble = false; bool legs = false, rolls = true; float size = 1; const Other* other = nullptr; int off_at = 0, rolled = 0, touch_at = 0, ground_at = 0, shift = 0; float touch_z = 0; bool roll_anim = false;
 		bool own[2] = {};                                                // legs, upper body
 		int blend[2] = {};                                               // until then Ghoul2 blends, the anim is not set again
 		int shown[2] = { -1, -1 };
@@ -86,7 +92,7 @@ namespace
 		int lunge_at = 0, move = -1, blocked = 0; float lunge_t = 0, lunge_len = 0, lunge_x = 0, lunge_y = 0;
 		bool air = false; int jump = -1;
 		// what the last look at the character said
-		int set_model = -2, set_anims = -2; bool set_armed = false; const char* set_type = nullptr; const Set* found = nullptr;
+		int set_model = -2, set_anims = -2; bool set_armed = false; int set_weapon = -1; const char* set_type = nullptr; const Set* found = nullptr;
 	};
 	Loco st_[MAX_GENTITIES];
 
@@ -100,11 +106,29 @@ namespace
 		c_runs = gi.cvar("md_weightRuns", "0", CVAR_ARCHIVE);             // 0: the runs are the game's own, 1: captured ones
 		c_pace = gi.cvar("md_weightPace", "1", CVAR_ARCHIVE);             // steps as fast as he goes: 0 no, 1 walks, side and back steps, 2 runs as well
 		c_step = gi.cvar("md_weightStep", "1", CVAR_ARCHIVE);             // how long the step into a strike and out of a parry is (0 none)
-		c_off = gi.cvar("md_weightOff", "", CVAR_ARCHIVE);               // moves the game does itself: start stop pivot side back turn jump crouch walk swing defense hop land
+		c_off = gi.cvar("md_weightOff", "", CVAR_ARCHIVE);               // moves the game does itself: start stop pivot side back turn jump high roll crouch walk swing defense hop land
 		c_film = gi.cvar("rmd_film", "0", 0);
 	}
 
 	bool Off(const char* move) { return c_off && c_off->string[0] && Q_stristr(c_off->string, move); }
+
+	bool ReadGait(const std::vector<char>& d, size_t& o, std::vector<Gait>& into)
+	{
+		Gait g; memcpy(&g.first, &d[o], 4); memcpy(&g.n, &d[o + 4], 4); o += 8; g.at = static_cast<int>(gaitfeet.size());
+		if (g.n < 2 || g.n > 200 || o + static_cast<size_t>(g.n) * 12 > d.size()) return false;
+		gaitfeet.resize(gaitfeet.size() + g.n * 6); memcpy(&gaitfeet[g.at], &d[o], g.n * 12); o += g.n * 12;
+		std::vector<float> w; short low = 32000; const short* f = &gaitfeet[g.at];
+		for (int i = 0; i < g.n * 2; i++) if (f[i * 3 + 2] < low) low = f[i * 3 + 2];
+		for (int i = 0; i < g.n; i++) for (int q = 0; q < 2; q++)
+		{
+			const short *x = f + (i * 2 + q) * 3, *y = f + ((i + 1) % g.n * 2 + q) * 3;
+			const short* other = f + (i * 2 + 1 - q) * 3;                  // of two feet near the floor the lower one carries him, the other swings past
+			if (x[2] < low + 96 && y[2] < low + 96 && x[2] <= other[2]) w.push_back(sqrtf(static_cast<float>((x[0] - y[0]) * (x[0] - y[0]) + (x[1] - y[1]) * (x[1] - y[1]))) / 64.0f);
+		}
+		if (w.size() > 3) { std::sort(w.begin(), w.end()); g.pace = w[w.size() / 2]; }
+		into.push_back(g);
+		return true;
+	}
 
 	void Load()
 	{
@@ -143,27 +167,12 @@ namespace
 				for (int q = 0; q < CLIPS; q++) if (!strcmp(nm, clip_names[q])) { c.way = clip_way[q]; s.c[q] = c; }
 			}
 		}
-		for (int k = i4(); k > 0 && need(8); k--)
-		{
-			Gait g; g.first = i4(); g.n = i4(); g.at = static_cast<int>(gaitfeet.size());
-			if (g.n < 2 || g.n > 200 || !need(static_cast<size_t>(g.n) * 12)) break;
-			gaitfeet.resize(gaitfeet.size() + g.n * 6); memcpy(&gaitfeet[g.at], &d[o], g.n * 12); o += g.n * 12;
-			{
-				std::vector<float> w; short low = 32000; const short* f = &gaitfeet[g.at];
-				for (int i = 0; i < g.n * 2; i++) if (f[i * 3 + 2] < low) low = f[i * 3 + 2];
-				for (int i = 0; i < g.n; i++) for (int q = 0; q < 2; q++)
-				{
-					const short *x = f + (i * 2 + q) * 3, *y = f + ((i + 1) % g.n * 2 + q) * 3;
-					const short* other = f + (i * 2 + 1 - q) * 3;          // of two feet near the floor the lower one carries him, the other swings past
-					if (x[2] < low + 96 && y[2] < low + 96 && x[2] <= other[2]) w.push_back(sqrtf(static_cast<float>((x[0] - y[0]) * (x[0] - y[0]) + (x[1] - y[1]) * (x[1] - y[1]))) / 64.0f);
-				}
-				if (w.size() > 3) { std::sort(w.begin(), w.end()); g.pace = w[w.size() / 2]; }
-			}
-			gaits.push_back(g);
-		}
-		struct Nature { const char* n; float heavy, cap; };
-		static const Nature nature[] = { { "obi", 1.0f, 1.45f }, { "ani", 1.05f, 1.45f }, { "mace", 1.15f, 1.4f }, { "vader", 1.5f, 1.3f }, { "sid1", 1.3f, 1.5f },
-			{ "sid3", .95f, 1.45f }, { "yoda", .8f, 2.0f }, { "maul", .9f, 1.45f }, { "plag", 1.3f, 1.4f } };
+		for (int k = i4(); k > 0 && need(8); k--) if (!ReadGait(d, o, gaits)) break;
+		struct Nature { const char* n; float heavy, cap; bool legs = false, rolls = true; };
+		static const Nature nature[] = { { "obi", 1.0f, 1.45f }, { "ani", 1.05f, 1.45f }, { "mace", 1.15f, 1.4f }, { "vader", 1.5f, 1.3f, false, false }, { "sid1", 1.3f, 1.5f, false, false },
+			{ "sid3", .95f, 1.45f }, { "yoda", .8f, 2.0f }, { "maul", .9f, 1.45f }, { "plag", 1.3f, 1.4f, false, false },
+			{ "jedi", 1.0f, 1.45f }, { "qui", 1.1f, 1.4f }, { "doo", 1.2f, 1.4f, false, false }, { "luke", 1.0f, 1.45f }, { "ben", 1.3f, 1.5f, false, false }, { "gal", 1.1f, 1.45f },
+			{ "ahs", .82f, 1.5f }, { "cal", .95f, 1.45f }, { "ren", 1.2f, 1.45f }, { "rey", .88f, 1.5f }, { "gri", 1.3f, 1.45f, false, false }, { "gun", 1.08f, 1.45f, true, true }, { "bd", .95f, 1.45f, true, false } };
 		for (Set& s : in)
 		{
 			for (Clip& c : s.c)
@@ -171,7 +180,7 @@ namespace
 				if (!c.f) { gi.Printf(S_COLOR_YELLOW "md_loco.bin: %s is not complete\n", s.name); frames.clear(); return; }
 				c.f = frames.data() + (reinterpret_cast<size_t>(c.f) - 1);
 			}
-			for (const Nature& q : nature) if (!strncmp(s.name, q.n, strlen(q.n))) s.heavy = q.heavy, s.cap = q.cap;
+			for (const Nature& q : nature) if (!strncmp(s.name, q.n, strlen(q.n))) s.heavy = q.heavy, s.cap = q.cap, s.legs = q.legs, s.rolls = q.rolls;
 		}
 		sets = in;
 		gi.Printf("weight mode: %d characters, %d frames\n", ns, total_frames - base_frame);
@@ -197,7 +206,11 @@ namespace
 		return c.f[i].yaw + (c.f[i + 1].yaw - c.f[i].yaw) * (x - i);
 	}
 
-	float Scale(const gentity_t* e) { const float s = e->s.modelScale[2]; return s > 0.05f ? s : 1.0f; }
+	float Scale(const gentity_t* e)                                        // units of his to one of the clips
+	{
+		const float s = e->s.modelScale[2], own = e->s.number >= 0 && e->s.number < MAX_GENTITIES && st_[e->s.number].found ? st_[e->s.number].size : 1.0f;
+		return (s > 0.05f ? s : 1.0f) * own;
+	}
 	bool Has(const char* s, const char* w) { return s && Q_stristr(s, w); }
 
 	// how many frames the skeleton file of a model holds
@@ -215,62 +228,119 @@ namespace
 		return n;
 	}
 
+	// Skeletons that are not the shared one, or have our frames at another place: ext_data/md_loco_more.bin
+	struct Other { std::string name; int base = 0; char set[16] = {}; int flags = 0; float size = 1; bool same = false; std::vector<Gait> gaits; };   // set: the only one in it; flags 1: only the legs are ours, 2: no roll; same: the shared animations are in it
+	const Other* OtherOf(const char* gla)
+	{
+		static std::vector<Other> other; static bool read = false;
+		if (!read)
+		{
+			read = true; fileHandle_t h = 0; const int len = gi.FS_FOpenFile("ext_data/md_loco_more.bin", &h, FS_READ);
+			std::vector<char> d(h && len > 8 && len < 20000000 ? len : 0); if (!d.empty() && gi.FS_Read(d.data(), len, h) != len) d.clear();
+			if (h) gi.FS_FCloseFile(h);
+			if (d.size() > 8 && !memcmp(d.data(), "MDM1", 4))
+			{
+				size_t o = 8; int n = 0; memcpy(&n, &d[4], 4);
+				for (; n > 0 && o + 96 <= d.size(); n--)
+				{
+					Other q; char s[65] = {}; memcpy(s, &d[o], 64); q.name = s; memcpy(&q.base, &d[o + 64], 4); memcpy(q.set, &d[o + 68], 15); memcpy(&q.flags, &d[o + 84], 4); memcpy(&q.size, &d[o + 88], 4);
+					int k = 0; memcpy(&k, &d[o + 92], 4); o += 96; q.same = k < 0;
+					for (; k > 0 && o + 8 <= d.size(); k--) if (!ReadGait(d, o, q.gaits)) break;
+					if (q.size < .2f || q.size > 5 || q.base < 1) break;
+					other.push_back(q);
+				}
+			}
+		}
+		if (gla) for (const Other& o : other) if (!Q_stricmp(o.name.c_str(), gla)) return &o;
+		return nullptr;
+	}
+
 	const Set* SetNamed(const char* n) { for (const Set& s : sets) if (!strcmp(s.name, n)) return &s; return nullptr; }
 
-	// whose way of moving: the character himself, else the one whose style he plays, else a Jedi's
+	// whose way of moving: the character himself, else the one whose style he plays, else anybody's with what he carries
+	struct Known { const char* in; const char* set; };
+	const char* Named(const char* w)
+	{
+		static const Known who[] = { { "vader", "vader" }, { "yoda", "yoda" }, { "plagueis", "plag" }, { "maul", "maul" }, { "windu", "mace" }, { "mace", "mace" }, { "anakin", "ani" },
+			{ "obiwan_ot", "ben" }, { "obiwan_anh", "ben" }, { "obiwan_old", "ben" }, { "benkenobi", "ben" }, { "ben_kenobi", "ben" }, { "obi", "obi" }, { "quigon", "qui" }, { "qui_gon", "qui" }, { "qui-gon", "qui" }, { "dooku", "doo" }, { "tyranus", "doo" },
+			{ "starkiller", "gal" }, { "galen", "gal" }, { "ahsoka", "ahs" }, { "cal_kestis", "cal" }, { "calkestis", "cal" }, { "kylo", "ren" }, { "grievous", "gri" }, { "luke", "luke" },
+			{ "ventress", "rey" }, { "shaak", "rey" }, { "aayla", "rey" }, { "luminara", "rey" }, { "barriss", "rey" }, { "padme", "rey" }, { "leia", "rey" }, { "stass", "rey" }, { "adi_gallia", "rey" }, { "jaina", "rey" }, { "mara", "rey" },
+			{ "jan_ors", "rey" }, { "sabe", "rey" }, { "handmaiden", "rey" }, { "zam", "rey" }, { "female", "rey" }, { "jyn", "rey" } };
+		if (!w || !w[0]) return nullptr;
+		for (const Known& k : who)
+		{
+			const char* at = Q_stristr(w, k.in); if (!at) continue;
+			if (!strcmp(k.in, "sabe") && at[4] == 'r') continue;         // (a saber is not Sabe, Zam not zambo, Mara not a marauder)
+			if (!strcmp(k.in, "zam") && isalpha(static_cast<unsigned char>(at[3])) || !strcmp(k.in, "mara") && !Q_stricmpn(at, "marau", 5)) continue;
+			return k.set;
+		}
+		return nullptr;
+	}
 	const char* Nature(const gentity_t* e)
 	{
 		const char* type = e->s.number ? e->NPC_type : "";
 		const char* glm = e->ghoul2[e->playerModel].mFileName;
-		const char* who[2] = { glm, type };
-		for (const char* w : who)
-		{
-			if (Has(w, "vader")) return "vader";
-			if (Has(w, "yoda")) return "yoda";
-			if (Has(w, "plagueis")) return "plag";
-			if (Has(w, "sidious") || Has(w, "palpatine") || Has(w, "emperor")) return e->client->ps.SaberActive() ? "sid3" : "sid1";
-			if (Has(w, "maul")) return "maul";
-			if (Has(w, "windu") || Has(w, "mace")) return "mace";
-			if (Has(w, "anakin")) return "ani";
-			if (Has(w, "obi")) return "obi";
-		}
-		const int set = e->client->clientInfo.animFileIndex;
+		const int set = e->client->clientInfo.animFileIndex, w = e->client->ps.weapon;
 		const char* style = set >= 0 && set < level.numKnownAnimFileSets ? strchr(level.knownAnimFileSets[set].filename, '@') : nullptr;
+		const bool droid = Has(style, "BDROID") || Has(glm, "battledroid") || Has(glm, "battle_droid") || Has(type, "battledroid") || Has(glm, "commandodroid") || Has(glm, "magnaguard") && w != WP_SABER;
+		if (w != WP_SABER && w != WP_MELEE && w != WP_NONE)
+		{// something in his hands that is no lightsaber: his legs, its arms. Not what he stands behind or what is built into him
+			if (w == WP_EMPLACED_GUN || w == WP_TURRET || w == WP_ATST_MAIN || w == WP_ATST_SIDE || w == WP_BOT_LASER || w == WP_DROIDEKA || w == WP_TIE_FIGHTER || e->client->ps.eFlags & EF_LOCKED_TO_WEAPON) return nullptr;
+			return droid ? "bd" : "gun";
+		}
+		if (droid && w != WP_SABER) return "bd";
+		for (const char* q : { glm, type })
+		{
+			if (Has(q, "sidious") || Has(q, "palpatine") || Has(q, "emperor")) return e->client->ps.SaberActive() ? "sid3" : "sid1";
+			const char* n = Named(q);
+			if (n) return !strcmp(n, "obi") && Has(style, "BEN") ? "ben" : n;
+		}
 		if (style)
 		{
-			if (Has(style, "VADER")) return "vader";
-			if (Has(style, "YODA")) return "yoda";
-			if (Has(style, "MAUL")) return "maul";
-			if (Has(style, "PAL")) return "sid3";
-			if (Has(style, "MACE") || Has(style, "DOOKU")) return "mace";
-			if (Has(style, "ANI") || Has(style, "REN")) return "ani";
-			if (Has(style, "GRIEV") || Has(style, "BDROID") || Has(style, "CLO")) return nullptr;
+			static const Known s[] = { { "VADER", "vader" }, { "YODA", "yoda" }, { "MAUL", "maul" }, { "PAL", "sid3" }, { "MACE", "mace" }, { "DOOKU", "doo" }, { "AHSOKA", "ahs" }, { "GALEN", "gal" }, { "LUKE", "luke" },
+				{ "BEN", "ben" }, { "CAL", "cal" }, { "REN", "ren" }, { "REY", "rey" }, { "GRIEV", "gri" }, { "GON", "qui" }, { "OBI", "obi" }, { "ANI", "ani" } };
+			for (const Known& k : s) if (Has(style, k.in)) return k.set;
 		}
-		if (e->client->ps.weapon != WP_SABER) return nullptr;
-		return e->client->ps.saberAnimLevel == SS_STAFF ? "maul" : "obi";
+		return w == WP_SABER && e->client->ps.saberAnimLevel == SS_STAFF ? "maul" : "jedi";
+	}
+	const char* Bare(const char* n)                                       // bare hands: these move as
+	{
+		static const Known s[] = { { "qui", "jedi_u" }, { "luke", "jedi_u" }, { "cal", "jedi_u" }, { "gal", "ani_u" }, { "ren", "ani_u" }, { "ahs", "rey_u" } };
+		for (const Known& k : s) if (!strcmp(n, k.in)) return k.set;
+		return va("%s_u", n);
 	}
 
 	const Set* FindSet(gentity_t* e, Loco& s)
 	{
 		const bool armed = e->client->ps.weapon == WP_SABER && e->client->ps.SaberActive();
 		const int model = e->ghoul2[e->playerModel].mModelindex, anims = e->client->clientInfo.animFileIndex;
-		if (s.set_model == model && s.set_anims == anims && s.set_armed == armed && s.set_type == e->NPC_type) return s.found;
+		if (s.set_model == model && s.set_anims == anims && s.set_armed == armed && s.set_weapon == e->client->ps.weapon && s.set_type == e->NPC_type) return s.found;
 		s.set_model = model; s.set_anims = anims; s.set_armed = armed; s.set_type = e->NPC_type; s.found = nullptr;
-		const int w = e->client->ps.weapon;
-		if (w != WP_SABER && w != WP_MELEE && w != WP_NONE) { s.set_model = -2; return nullptr; }   // (looked at again when he has another weapon)
-		const char* n = Nature(e);
+		s.set_weapon = e->client->ps.weapon;
+		const char* n = Nature(e); const char* gla = gi.G2API_GetGLAName(&e->ghoul2[e->playerModel]);
+		s.other = OtherOf(gla); s.size = 1; s.legs = false; s.rolls = true; s.shift = 0;
+		if (s.other && s.other->set[0]) n = s.other->set;
 		if (c_debug->integer) gi.Printf("weight %d: %s, skeleton %s with %d frames (%d needed), moves as %s\n", e->s.number, e->ghoul2[e->playerModel].mFileName,
 			gi.G2API_GetGLAName(&e->ghoul2[e->playerModel]), FramesOf(e), total_frames, n ? n : "before");
-		// ours are in it and keep their numbers, whatever clips somebody puts behind them later. (The Film Duels skeletons, 580528 frames, have others at that place)
-		if (sets.empty() || FramesOf(e) < total_frames || FramesOf(e) >= 500000) return nullptr;
-		if (!n) return nullptr;
-		if (!armed) if (const Set* u = SetNamed(va("%s_u", n))) { s.found = u; return u; }
-		s.found = SetNamed(n);
+		// ours are in it and keep their numbers, whatever clips somebody puts behind them later. (Skeletons of other packs and the ones of the Film Duels have them elsewhere: OtherOf)
+		if (sets.empty() || !n) return nullptr;
+		if (s.other && s.other->set[0])
+		{// a skeleton of his own with one set of steps in it
+			const Set* q = SetNamed(n); if (!q) return nullptr;
+			int a = 1 << 30, b = 0; for (const Clip& c : q->c) { if (c.first < a) a = c.first; if (c.first + c.n > b) b = c.first + c.n; }
+			if (FramesOf(e) < s.other->base + b - a) return nullptr;
+			s.shift = s.other->base - a; s.size = s.other->size; s.legs = (s.other->flags & 1) != 0; s.rolls = !(s.other->flags & 2); s.found = q; return q;
+		}
+		if (s.other) { if (FramesOf(e) < s.other->base + total_frames - base_frame) return nullptr; s.shift = s.other->base - base_frame; }
+		else if (FramesOf(e) < total_frames || FramesOf(e) >= 500000) return nullptr;
+		if (!armed) if (const Set* u = SetNamed(Bare(n))) s.found = u;
+		if (!s.found) s.found = SetNamed(n);
+		if (s.found) s.legs = s.found->legs;
 		return s.found;
 	}
 
 	// ---- the game's animations
-	enum { A_RUN = 1, A_WALK = 2, A_STAND = 4, A_AIR = 8, A_LAND = 16, A_DUCK = 32, A_UP = 64, A_GAIT = 128, A_SIDE = 256, A_BACK = 512 };
+	enum { A_RUN = 1, A_WALK = 2, A_STAND = 4, A_AIR = 8, A_LAND = 16, A_DUCK = 32, A_UP = 64, A_GAIT = 128, A_SIDE = 256, A_BACK = 512, A_HIGH = 1024, A_ROLL = 2048 };
 	int Kind(const int anim)
 	{
 		static std::vector<unsigned short> k;
@@ -294,10 +364,13 @@ namespace
 				if (walk && !other) v |= A_WALK;
 				if (!run && !walk && !strstr(n, "BLOCK") && !strstr(n, "TO") && !strstr(n, "UP") && !strstr(n, "TAUNT")
 					&& (!strncmp(n, "BOTH_STAND", 10) || !strncmp(n, "BOTH_SABER", 10) && strstr(n, "STANCE"))) v |= A_STAND;
+				if (!strncmp(n, "BOTH_STANCE_", 12) || !strcmp(n, "BOTH_MD_CIN_1")) v |= A_STAND;        // with a gun; and how he stands with the saber on his belt
 				// (a character's own version of it has his name behind: BOTH_JUMP1_VADER)
 				auto is = [&](const char* w) { const size_t l = strlen(w); return !strncmp(n, w, l) && (!n[l] || n[l] == '_'); };
 				if (is("BOTH_JUMP1") || is("BOTH_INAIR1")) v |= A_AIR;
 				if (is("BOTH_LAND1") || is("BOTH_LAND2")) v |= A_LAND;
+				if (is("BOTH_FORCEJUMP1") || is("BOTH_FORCEINAIR1") || is("BOTH_FORCELAND1")) v |= A_HIGH;      // (the game plays its landing while he still falls)
+				if (is("BOTH_ROLL_F") || is("BOTH_ROLL_F1") || is("BOTH_ROLL_F2")) v |= A_ROLL;
 				if (is("BOTH_CROUCH1") || is("BOTH_CROUCH1IDLE")) v |= A_DUCK;
 				if (is("BOTH_UNCROUCH1") || is("BOTH_UNCROUCH3")) v |= A_UP;
 				k[i] = static_cast<unsigned short>(v);
@@ -305,6 +378,9 @@ namespace
 		}
 		return anim >= 0 && anim < MAX_ANIMATIONS ? k[anim] : 0;
 	}
+
+	bool Top(const Loco& s, const int torso) { return s.legs ? torso & A_ROLL : torso != 0; }   // the upper body is ours as well
+	bool Calm(const Loco& s, const int torso) { return torso || s.legs; }                    // nothing above forbids it
 
 	Loco* Of(const gentity_t* e)
 	{
@@ -331,7 +407,7 @@ namespace
 	{
 		CGhoul2Info* g = &e->ghoul2[e->playerModel];
 		const Clip& c = s.set->c[s.clip];
-		const int now = Now(), first = c.first, last = c.first + c.n;
+		const int now = Now(), first = c.first + s.shift, last = first + c.n;
 		const bool anew = s.shown[part] != s.clip;
 		if (!anew && now < s.blend[part]) return;
 		float at = first + s.f;
@@ -352,13 +428,15 @@ namespace
 		s.shown[part] = s.clip;
 	}
 
+	const std::vector<Gait>& GaitsOf(const Loco& s) { return s.other && !s.other->same ? s.other->gaits : gaits; }
+
 	// gives a half of the body back to the game: its own animation goes on
 	// the frame of a run of the game in which the feet are where they are now
 	int InStep(const Loco& s, const animation_t& a)
 	{
 		if (!s.feet || a.frameLerp <= 0) return -1;
 		const Gait* g = nullptr;
-		for (const Gait& k : gaits) if (k.first == a.firstFrame && k.n >= a.numFrames) { g = &k; break; }
+		for (const Gait& k : GaitsOf(s)) if (k.first == a.firstFrame && k.n >= a.numFrames) { g = &k; break; }
 		if (!g) return -1;
 		const float dt = 2 * a.frameLerp * .001f; float m = 1e9f; int at = -1; const int n = a.numFrames;
 		for (int i = 0; i < n; i++)
@@ -400,6 +478,7 @@ namespace
 		gi.G2API_SetAnimIndex(g, G_AnimGLAOffset(set, a.glaIndex) + CS_GlaOffset(e));
 		gi.G2API_SetBoneAnimIndex(g, part ? e->lowerLumbarBone : e->rootBone, from, to, flags, speed, now, at, blend);
 		if (part && e->motionBone != -1) gi.G2API_SetBoneAnimIndex(g, e->motionBone, from, to, flags, speed, now, at, blend);
+		PM_KeepBlend(e->s.number, part, now + blend);                     // (a new speed of the run would set it again and cut the blend off)
 	}
 	// where the feet are, seen from the body: forward, left, up, in the clips' units
 	void LookAtFeet(gentity_t* e, Loco& s)
@@ -468,7 +547,7 @@ namespace
 		s.own[0] = true;
 		if (c_debug->integer) gi.Printf("weight %d %d: %s %s %.0f rate %.2f\n", Now(), e->s.number, s.set->name, clip_names[clip], f, rate);
 		Show(e, s, 0, blend);
-		if (Kind(e->client->ps.torsoAnim)) { s.own[1] = true; Show(e, s, 1, blend); } else s.own[1] = false;
+		if (Top(s, Kind(e->client->ps.torsoAnim))) { s.own[1] = true; Show(e, s, 1, blend); } else s.own[1] = false;
 	}
 
 	void Ahead(Loco& s, const float dt)
@@ -498,7 +577,7 @@ namespace
 		const int set = e->client->clientInfo.animFileIndex;
 		if (!ValidAnimFileIndex(set) || anim < 0 || anim >= MAX_ANIMATIONS) return nullptr;
 		const animation_t& a = level.knownAnimFileSets[set].animations[anim];
-		for (const Gait& k : gaits) if (k.first == a.firstFrame && k.n >= a.numFrames) return &k;
+		for (const Gait& k : GaitsOf(st_[e->s.number])) if (k.first == a.firstFrame && k.n >= a.numFrames) return &k;
 		return nullptr;
 	}
 	float Natural(const gentity_t* e, const int anim)                    // how fast this walk goes over the ground at its own pace
@@ -562,6 +641,13 @@ namespace
 	float twist_[MAX_GENTITIES]; int twist_at_[MAX_GENTITIES], body_at_[MAX_GENTITIES];   // how the trunk was turned against the legs when a turn began: it lets go in a moment
 	float yawspeed_[MAX_GENTITIES]; float lastview_[MAX_GENTITIES]; int lastviewtime_[MAX_GENTITIES];
 
+	// a deep fall with speed and the key for more of it: he takes it over the shoulder
+	bool RollsOff(const gentity_t* e, const Loco& s, const float v)
+	{
+		return s.found && s.found->rolls && s.rolls && s.air_z < -610.0f && v > 95.0f * Scale(e) && pm && pm->gent == e && pm->cmd.forwardmove > 0 && !pm->cmd.rightmove && !Off("roll")
+			&& (s.air_x * cosf(DEG2RAD(e->client->ps.viewangles[YAW])) + s.air_y * sinf(DEG2RAD(e->client->ps.viewangles[YAW]))) > .8f * v;
+	}
+
 	bool ours_ = false;                                                  // this step of Pmove
 }
 
@@ -577,18 +663,19 @@ bool MD_Loco_Ground()
 	Cvars(); Load();
 	if (!Able(e) || !pml.walking || pm->waterlevel > 0) return false;
 	const playerState_t& ps = *pm->ps;
-	if (ps.pm_flags & (PMF_DUCKED | PMF_TIME_KNOCKBACK | PMF_TIME_NOFRICTION | PMF_TIME_WATERJUMP) || pml.groundTrace.surfaceFlags & SURF_SLICK || ps.gravity <= 0) return false;
+	const bool rolls = Of(e) && Of(e)->state == S_ROLL && Of(e)->own[0] && c_moves->integer;       // a roll goes as far as its clip
+	if (ps.pm_flags & ((rolls ? 0 : PMF_DUCKED) | PMF_TIME_KNOCKBACK | PMF_TIME_NOFRICTION | PMF_TIME_WATERJUMP) || pml.groundTrace.surfaceFlags & SURF_SLICK || ps.gravity <= 0) return false;
 	if (ps.groundEntityNum == ENTITYNUM_NONE || ps.groundEntityNum < MAX_CLIENTS || g_entities[ps.groundEntityNum].client) return false;
-	if (PM_InRoll(pm->ps) || PM_InKnockDown(pm->ps) || ps.velocity[2] > 60.0f) return false;
+	if (PM_InRoll(pm->ps) && !rolls || PM_InKnockDown(pm->ps) || ps.velocity[2] > 60.0f) return false;
 	const bool fight = MD_Feet_Fights(ps.legsAnim) && !pm->cmd.forwardmove && !pm->cmd.rightmove;       // stands and strikes
-	if (!fight && !(Kind(ps.legsAnim) & (A_RUN | A_WALK | A_STAND | A_LAND | A_AIR | A_GAIT))) return false;      // leaps, katas, kicks move as they did
+	if (!fight && !(Kind(ps.legsAnim) & (A_RUN | A_WALK | A_STAND | A_LAND | A_AIR | A_GAIT | A_HIGH | A_ROLL)) && !rolls) return false;      // leaps, katas, kicks move as they did
 	Loco& s = *Of(e);
 	if (!FindSet(e, s)) return false;
 	// the game stops him dead at every landing (PM_CrashLand); his weight goes on: most of the speed stays, less after a deep fall
 	if (s.air_at && Now() - s.air_at < 120 && e->s.number < MAX_CLIENTS && c_moves->integer && !Off("land"))
 	{
 		const float was = sqrtf(s.air_x * s.air_x + s.air_y * s.air_y), have = sqrtf(ps.velocity[0] * ps.velocity[0] + ps.velocity[1] * ps.velocity[1]);
-		const float keep = (s.air_z < -420 ? .45f : s.air_z < -300 ? .65f : .82f) * was;
+		const float keep = (RollsOff(e, s, was) ? .88f : s.air_z < -420 ? .45f : s.air_z < -300 ? .65f : .82f) * was;
 		if (was > 60 && have < keep)
 		{
 			pm->ps->velocity[0] = s.air_x / was * keep; pm->ps->velocity[1] = s.air_y / was * keep;
@@ -645,17 +732,37 @@ void MD_Loco_Move(const float* wishdir, float wish)
 	if (moves && s.state == S_REV && (wish < 1.0f || fabsf(-wx * fy + wy * fx) < .6f || (-wx * fy + wy * fx > 0) != (s.clip == SREV_L))) { s.state = S_RUN; s.clip = -1; }
 	if (moves && s.state == S_STOP && wish > 1.0f) { s.state = S_RUN; s.clip = -1; s.quiet = Now() + 120; }                     // a key: he runs on at once
 	if (moves && s.state == S_PIVOT && (wish < 1.0f || wx * cosf(DEG2RAD(s.yaw)) + wy * sinf(DEG2RAD(s.yaw)) < .5f)) { s.state = S_RUN; s.clip = -1; }
+	if (moves && s.state == S_ROLL && s.own[0])
+	{// the dive keeps his speed, and when the feet are under him again the clip says how fast they go
+		const Clip& c = set->c[C_ROLL]; const float h = DEG2RAD(s.tumble ? s.yaw : face), f = SpeedAt(c, s.f) * s.rate * sc;
+		float u = (s.f - c.m[0]) / static_cast<float>(c.m[1] - c.m[0] + 3); u = u < 0 ? 0 : u > 1 ? 1 : u;
+		const float out = e->client->usercmd.forwardmove > 0 && f < 150.0f * sc ? 150.0f * sc : f;
+		const float fast = s.v0 * .92f > out ? s.v0 * .92f : out, k = fast + (out - fast) * u * u, soft = 1.0f - expf(-dt / .05f);
+		ps.velocity[0] = vx + (cosf(h) * k - vx) * soft; ps.velocity[1] = vy + (sinf(h) * k - vy) * soft;
+		return;
+	}
+	if (moves && s.state == S_LAND && (s.clip == HLAND || s.clip == HDEEP))
+	{
+		const Clip& c = set->c[s.clip];
+		if (wish < 1.0f)
+		{// what the landing leaves him goes into the step of the clip
+			const float h = DEG2RAD(s.yaw), f = SpeedAt(c, s.f) * s.rate * sc, soft = 1.0f - expf(-dt / .09f);
+			ps.velocity[0] = vx + (cosf(h) * f - vx) * soft; ps.velocity[1] = vy + (sinf(h) * f - vy) * soft;
+			return;
+		}
+		if (s.clip == HDEEP && s.f < c.m[1] + 4) wish *= .3f;                 // he has to come up first
+	}
 	// which way he goes, seen from where he looks: 0 forward, 1 his left, 2 his right, 3 backward
 	const int lk = Kind(ps.legsAnim); int way = -1;
 	if (v > 30.0f * sc)
 	{
 		const float fwd = (vx * fx + vy * fy) / v, lat = (-vx * fy + vy * fx) / v;
-		if (lk & (A_RUN | A_WALK | A_LAND) && fwd > .6f) way = 0;
+		if ((lk & (A_RUN | A_WALK | A_LAND) || Now() - s.rolled < 120 && Now() >= s.rolled) && fwd > .6f) way = 0;
 		else if (lk & A_SIDE && fabsf(lat) > .7f) way = lat > 0 ? 1 : 2;
 		else if (lk & A_BACK && fwd < -.6f) way = 3;
 	}
 	if (moves && wish < 1.0f && way >= 0 && v > (way ? 45.0f : 80.0f) * sc && Now() >= s.quiet && s.state != S_STOP && s.state != S_TURN && s.state != S_CROUCH && s.state != S_AIR
-		&& Kind(ps.torsoAnim) && !Off("stop") && !(way == 3 && Off("back")) && !((way == 1 || way == 2) && Off("side")))
+		&& Calm(s, Kind(ps.torsoAnim)) && !Off("stop") && !(way == 3 && Off("back")) && !((way == 1 || way == 2) && Off("side")))
 	{
 		bool may = true;
 		if (e->NPC)
@@ -716,7 +823,7 @@ void MD_Loco_Move(const float* wishdir, float wish)
 			s.turn_total = AngleSubtract(face, s.turn_from) * s.turn_dir; if (s.turn_total < 20.0f) s.turn_total += 360.0f; s.aim = Full() ? 1.2f : 1.6f; s.past = 0; if (c_debug->integer) gi.Printf("weight %d %d: turns round at %.0f, misfit %.1f\n", Now(), e->s.number, v, best); Go(e, s, S_PIVOT, clip, static_cast<float>(at), rate, 150); }
 	}
 	if (moves && wish > 100.0f && v > 50.0f * sc && Now() - s.past < 320 && s.past <= Now() && s.past_v > 90.0f * sc && s.state != S_REV && s.state != S_PIVOT && s.state != S_AIR && s.feet
-		&& lk & A_SIDE && Kind(ps.torsoAnim) && fabsf(AngleSubtract(RAD2DEG(atan2f(wy, wx)), s.past_yaw)) > 130.0f && fabsf(-wx * fy + wy * fx) > .8f && Now() >= s.quiet && !Off("side"))
+		&& lk & A_SIDE && Calm(s, Kind(ps.torsoAnim)) && fabsf(AngleSubtract(RAD2DEG(atan2f(wy, wx)), s.past_yaw)) > 130.0f && fabsf(-wx * fy + wy * fx) > .8f && Now() >= s.quiet && !Off("side"))
 	{// from one side to the other: he brakes on the outer foot and pushes off it
 		const int clip = -wx * fy + wy * fx > 0 ? SREV_L : SREV_R; const Clip& c = set->c[clip]; float best = 1e9f, rate = 1; int at = 1;
 		for (int i = 1; i < c.m[0] - 2; i++)
@@ -778,6 +885,21 @@ bool MD_Loco_Keeps(gentity_t* e, const int part, const int anim)
 	return false;
 }
 
+static void Dump(gentity_t* e, const Loco& s)
+{// every bone as it is drawn, for pictures of the real model
+	const int now = Now(); const playerState_t& ps = e->client->ps;
+	static const char* const bones[] = { "model_root", "pelvis", "Motion", "lfemurYZ", "lfemurX", "ltibia", "ltalus", "rfemurYZ", "rfemurX", "rtibia", "rtalus", "lower_lumbar", "upper_lumbar", "thoracic", "cervical", "cranium",
+		"rclavical", "rhumerus", "rhumerusX", "rradius", "rradiusX", "rhand", "r_d1_j1", "r_d1_j2", "r_d2_j1", "r_d2_j2", "r_d4_j1", "r_d4_j2", "lclavical", "lhumerus", "lhumerusX", "lradius", "lradiusX", "lhand",
+		"l_d4_j1", "l_d4_j2", "l_d2_j1", "l_d2_j2", "l_d1_j1", "l_d1_j2", "ltail", "rtail" };
+	gi.Printf("@@ %d %d %s %.1f %s %.1f %.1f\n", now, e->s.number, s.state != NONE && s.clip >= 0 ? clip_names[s.clip] : "-", s.f, animTable[ps.legsAnim].name, ps.origin[0], ps.origin[1]);
+	for (const char* n : bones)
+	{
+		const int bolt = gi.G2API_AddBolt(&e->ghoul2[e->playerModel], n); if (bolt < 0) continue;
+		mdxaBone_t m; gi.G2API_GetBoltMatrix(e->ghoul2, e->playerModel, bolt, &m, vec3_origin, vec3_origin, now, nullptr, vec3_origin);
+		gi.Printf("@b %s %.4f %.4f %.4f %.3f %.4f %.4f %.4f %.3f %.4f %.4f %.4f %.3f\n", n, m.matrix[0][0], m.matrix[0][1], m.matrix[0][2], m.matrix[0][3], m.matrix[1][0], m.matrix[1][1], m.matrix[1][2], m.matrix[1][3], m.matrix[2][0], m.matrix[2][1], m.matrix[2][2], m.matrix[2][3]);
+	}
+}
+
 void MD_Loco_Update(gentity_t* e)
 {
 	Loco* p = Of(e);
@@ -790,7 +912,7 @@ void MD_Loco_Update(gentity_t* e)
 	}
 	const float dt = (level.time - s.time) * .001f; s.time = level.time;
 	(void)dt;
-	if (!c_moves->integer || !Able(e) || !FindSet(e, s)) { End(e, s, 150, "not now"); return; }
+	if (!c_moves->integer || !Able(e) || !FindSet(e, s)) { End(e, s, 150, "not now"); if (c_debug->integer == 6) Dump(e, s); return; }
 	const playerState_t& ps = e->client->ps;
 	const int legs = Kind(ps.legsAnim), torso = Kind(ps.torsoAnim), now = Now();
 	const float sc = Scale(e), v = sqrtf(ps.velocity[0] * ps.velocity[0] + ps.velocity[1] * ps.velocity[1]);
@@ -830,6 +952,9 @@ void MD_Loco_Update(gentity_t* e)
 		}
 		s.move = m; s.blocked = ps.saberBlocked;
 	}
+	const bool touched = ground && s.air;                                  // comes down now
+	if (touched) { s.touch_at = now; s.touch_z = s.air_z; }
+	if (ground) s.ground_at = now; else if (!s.air) s.off_at = now;
 	// ---- a jump to the side or back carries him there, and out of the landing he can push off to the other side
 	{
 		const char* n = animTable[ps.legsAnim].name;
@@ -859,13 +984,14 @@ void MD_Loco_Update(gentity_t* e)
 	{
 		if (s.clip < 0 || now >= s.blend[0] || s.shown[0] != s.clip) return;
 		float cur = 0, sp = 0; int a = 0, b = 0, fl = 0;
-		if (gi.G2API_GetBoneAnimIndex(&e->ghoul2[e->playerModel], e->rootBone, now, &cur, &a, &b, &fl, &sp, nullptr) && a == s.set->c[s.clip].first) s.f = cur - a;
+		if (gi.G2API_GetBoneAnimIndex(&e->ghoul2[e->playerModel], e->rootBone, now, &cur, &a, &b, &fl, &sp, nullptr) && a == s.set->c[s.clip].first + s.shift) s.f = cur - a;
 	};
 	static int last_time[MAX_GENTITIES];
 	const int lt = last_time[e->s.number]; last_time[e->s.number] = now;
 	const float step = lt && now > lt && now - lt < 300 ? (now - lt) * .001f : 0.0f;
 
-	const float slow = s.state == S_RUN && s.clip < 0 ? 5.0f : 30.0f;                              // a key in the last part of a stop: on at once
+	const bool keyed = pm && pm->gent == e && (pm->cmd.forwardmove || pm->cmd.rightmove);
+	const float slow = s.state == S_RUN && s.clip < 0 || s.state == S_START || s.state == S_GO ? 5.0f : 30.0f;                              // a key in the last part of a stop: on at once
 	const bool wants = v > slow * sc && legs & A_RUN;
 	const float look = DEG2RAD(ps.viewangles[YAW]), fwd = v > 1 ? (ps.velocity[0] * cosf(look) + ps.velocity[1] * sinf(look)) / v : 0, lat = v > 1 ? (-ps.velocity[0] * sinf(look) + ps.velocity[1] * cosf(look)) / v : 0;
 	const int aside = v <= slow * sc ? -1 : legs & A_SIDE && fabsf(lat) > .7f ? (lat > 0 ? SGO_L : SGO_R) : legs & A_BACK && fwd < -.6f ? BGO : legs & A_WALK && fwd > .6f && !Off("walk") ? WGO : -1;   // the first steps that fit
@@ -876,8 +1002,8 @@ void MD_Loco_Update(gentity_t* e)
 	case S_STOP:
 	{
 		const Clip& c = s.set->c[s.clip];
-		if (legs & (A_AIR | A_DUCK)) { s.state = S_RUN; break; }
-		if (s.f >= c.n - 2.5f || s.f > c.m[1] + 19 || s.f > c.m[1] + 6 && !torso) End(e, s, 320, "stands");
+		if (legs & (A_AIR | A_DUCK | A_HIGH | A_ROLL)) { s.state = S_RUN; break; }
+		if (s.f >= c.n - 2.5f || s.f > c.m[1] + 19 || s.f > c.m[1] + 6 && !Calm(s, torso)) End(e, s, 320, "stands");
 		break;
 	}
 	case S_PIVOT:
@@ -916,40 +1042,119 @@ void MD_Loco_Update(gentity_t* e)
 		s.still = 0; Go(e, s, S_GO, aside, static_cast<float>(at), rate, 120);
 	}
 
-	if (!ground && legs & A_AIR && !Off("jump"))
+	// comes down: how deep he goes depends on the fall, where to on his speed
+	auto land = [&](const int from)
 	{
-		if (s.state != S_AIR)
+		const float fall = -s.touch_z, was = sqrtf(s.air_x * s.air_x + s.air_y * s.air_y); const bool on = (v > was * .6f ? v : was * .6f) > 110.0f * sc;   // (the game has just stopped him)
+		s.steps |= 3; s.quiet = now + 120; s.yaw = ps.viewangles[YAW]; s.tumble = false;
+		if (c_debug->integer) gi.Printf("weight %d %d: comes down with %.0f, goes on with %.0f\n", now, e->s.number, fall, was);
+		if (RollsOff(e, s, was))
 		{
-			const bool fwd = v > 120.0f * sc && (ps.velocity[0] * cosf(DEG2RAD(ps.viewangles[YAW])) + ps.velocity[1] * sinf(DEG2RAD(ps.viewangles[YAW]))) / v > .6f;
-			s.v0 = ps.velocity[2]; s.yaw = ps.viewangles[YAW];
-			const int k = fwd ? LEAP : JUMP; const Clip& c = s.set->c[k];
-			Go(e, s, S_AIR, k, s.v0 > 50 ? static_cast<float>(c.m[0]) : c.m[0] + (c.m[1] - c.m[0]) * .55f, .6f, s.v0 > 50 ? 90 : 200);
+			s.tumble = true; s.v0 = was * .88f; s.yaw = RAD2DEG(atan2f(s.air_y, s.air_x)); s.roll_anim = true;
+			Go(e, s, S_ROLL, C_ROLL, 2, 1.3f, 90); return;
 		}
-		const Clip& c = s.set->c[s.clip]; const float len = static_cast<float>(c.m[1] - c.m[0]), up = s.v0 > 50 ? s.v0 : 200.0f;
+		const int k = on ? LEAP : fall > 560 ? HDEEP : fall > 310 ? HLAND : JUMP; const Clip& c = s.set->c[k];
+		if (from == k)
+		{
+			s.f = static_cast<float>(c.m[1]); s.state = S_LAND; s.rate = 1.15f; s.blend[0] = s.blend[1] = 0;
+			s.shown[0] = s.shown[1] = -1; Show(e, s, 0, 60); if (s.own[1]) Show(e, s, 1, 60);
+		}
+		else Go(e, s, S_LAND, k, static_cast<float>(k == HLAND || k == HDEEP ? c.m[0] : c.m[1]), 1.15f, from < 0 ? 110 : 80);
+	};
+	// held: the Force carries him, he rises faster than a jump does
+	const float aloft = (now - s.off_at) * .001f, pulled = (ps.gravity > 0 ? ps.gravity : 800) * aloft;
+	const bool high = (legs & A_HIGH) != 0 || legs & A_AIR && (ps.velocity[2] < -380.0f || s.state == S_AIR && (s.clip == HJUMP || aloft > .11f && ps.velocity[2] > 150.0f && ps.velocity[2] > s.v0 - pulled * .5f));
+	constexpr int RISE = 16;                                                // frames after the feet are down: on the front leg
+	const bool going = e->client->usercmd.forwardmove > 0;
+	if (legs & A_ROLL && !s.roll_anim && ground && s.rolls && !Off("roll"))
+	{// rolls: the captured one, as long as the game's own
+		const Clip& c = s.set->c[C_ROLL];
+		if (!s.feet || s.foot_time < now - 200) LookAtFeet(e, s);
+		const float at = v > 90.0f * sc ? Best(s, c, 0, c.m[0], 0, 1.3f) : 2.0f, t = ps.legsAnimTimer > 200 ? ps.legsAnimTimer * .001f : 1.0f;
+		float q = ((going ? c.m[1] + RISE : c.m[2]) - at) / FPS / t; q = q < .9f ? .9f : q > 1.9f ? 1.9f : q;
+		s.v0 = v > 190.0f * sc ? v : 190.0f * sc; s.tumble = false; s.yaw = ps.viewangles[YAW];
+		Go(e, s, S_ROLL, C_ROLL, at, q, 90);
+	}
+	else if (s.state == S_ROLL)
+	{
+		const Clip& c = s.set->c[C_ROLL]; sync(); if (now >= s.blend[0]) Ahead(s, step);
+		const float end = static_cast<float>(going ? c.m[1] + RISE : c.m[2]);   // the key held: he runs out of it, else he comes up and stands
+		if (!s.tumble && legs & A_ROLL && ps.legsAnimTimer > 60)
+		{
+			float q = (end - s.f) / FPS / (ps.legsAnimTimer * .001f); q = q < .85f ? .85f : q > 1.9f ? 1.9f : q;
+			s.rate += (q - s.rate) * (1 - expf(-step / .08f));
+		}
+		if (now - s.ground_at > 250) End(e, s, 160, "no floor to roll on");
+		else if (s.tumble ? s.f >= end || !legs : !(legs & A_ROLL) || s.f >= c.n - 3.0f)
+		{
+			s.rolled = now; if (v > 90.0f * sc) { s.past = now; s.past_v = v; s.past_yaw = RAD2DEG(atan2f(ps.velocity[1], ps.velocity[0])); }
+			if (going && (wants || v > 60.0f * sc)) { s.still = 0; End(e, s, 290, "runs out of the roll", true); } else { LookAtFeet(e, s); s.foot_yaw = e->client->renderInfo.legsYaw; s.quiet = v > 130.0f * sc ? 0 : now + 250; End(e, s, 260, "rolled"); }
+		}
+	}
+	else if (!ground && legs & (A_AIR | A_HIGH) && !Off(high ? "high" : "jump"))
+	{
+		if (s.state != S_AIR || high && s.clip != HJUMP)
+		{
+			const bool rise = ps.velocity[2] > 50, was = s.state == S_AIR;
+			if (!was) { s.v0 = ps.velocity[2]; s.yaw = ps.viewangles[YAW]; }
+			if (high) { const Clip& c = s.set->c[HJUMP]; Go(e, s, S_AIR, HJUMP, static_cast<float>(rise ? c.m[0] + (was ? 4 : 0) : c.m[1]), rise ? .9f : .3f, rise ? (was ? 160 : 90) : 240); }
+			else
+			{
+				const bool fwd = v > 120.0f * sc && (ps.velocity[0] * cosf(DEG2RAD(ps.viewangles[YAW])) + ps.velocity[1] * sinf(DEG2RAD(ps.viewangles[YAW]))) / v > .6f;
+				const int k = fwd ? LEAP : JUMP; const Clip& c = s.set->c[k];
+				Go(e, s, S_AIR, k, s.v0 > 50 ? static_cast<float>(c.m[0]) : c.m[0] + (c.m[1] - c.m[0]) * .55f, .6f, s.v0 > 50 ? 90 : 200);
+			}
+		}
+		const Clip& c = s.set->c[s.clip]; const float up = s.v0 > 50 ? s.v0 : 200.0f, g = ps.gravity > 0 ? static_cast<float>(ps.gravity) : 800.0f;
 		if (ps.velocity[2] > s.v0) s.v0 = ps.velocity[2];
-		float q = (up - ps.velocity[2]) / (2 * up); q = q < 0 ? 0 : q > .92f ? .92f : q;
-		const float f = c.m[0] + len * q;
-		if (f > s.f) s.f = f;
-		s.rate = q >= .92f ? .02f : len * (ps.gravity > 0 ? ps.gravity : 800) / (2 * up) / FPS;
+		if (s.clip == HJUMP)
+		{// up: the body follows the push, then the speed. Down: he hangs, and reaches for the floor when it comes
+			const float vz = ps.velocity[2], rise = static_cast<float>(c.m[1] - c.m[0]), down = static_cast<float>(c.m[2] - c.m[1]); float f;
+			if (vz > 0)
+			{
+				const float t = (now - s.off_at) * .001f * FPS * .9f, q = (up - vz) / up;
+				f = c.m[0] + rise * .6f * (1 - expf(-t / 8.0f)); if (c.m[0] + rise * q > f) f = c.m[0] + rise * q;
+			}
+			else
+			{
+				trace_t tr; vec3_t to; VectorCopy(ps.origin, to); to[2] -= 420.0f;
+				gi.trace(&tr, ps.origin, e->mins, e->maxs, to, e->s.number, MASK_PLAYERSOLID, G2_NOCOLLIDE, 0);
+				const float h = 420.0f * tr.fraction, t = tr.fraction >= 1 ? 9.0f : (vz + sqrtf(vz * vz + 2 * g * h)) / g;
+				const float close = 1 - t / .4f, drift = .3f * (1 - expf(vz / 260.0f));
+				f = c.m[1] + down * (close > drift ? close : drift);
+			}
+			if (now >= s.blend[0]) { const float most = step * 50.0f; if (f > s.f) s.f = f - s.f > most ? s.f + most : f; }
+			s.rate = .02f;
+		}
+		else
+		{
+			const float len = static_cast<float>(c.m[1] - c.m[0]);
+			float q = (up - ps.velocity[2]) / (2 * up); q = q < 0 ? 0 : q > .92f ? .92f : q;
+			const float f = c.m[0] + len * q;
+			if (f > s.f) s.f = f;
+			s.rate = q >= .92f ? .02f : len * g / (2 * up) / FPS;
+		}
 		Show(e, s, 0, 0);
 	}
 	else if (s.state == S_AIR)
 	{
 		if (!ground) End(e, s, 150, "another jump");
-		else
-		{
-			const Clip& c = s.set->c[s.clip]; s.f = static_cast<float>(c.m[1]); s.state = S_LAND; s.rate = 1.15f; s.blend[0] = s.blend[1] = 0;
-			s.shown[0] = s.shown[1] = -1; Show(e, s, 0, 60); if (s.own[1]) Show(e, s, 1, 60);
-			s.steps |= 3; s.quiet = now + 120;
-		}
+		else land(s.clip);
 	}
+	else if (now - s.touch_at < 90 && ground && s.state == NONE && legs & (A_LAND | A_HIGH | A_GAIT | A_STAND) && s.touch_z < -310.0f && !Off("land")) { s.touch_at = 0; land(-1); }     // out of a somersault, off a push
 	else if (s.state == S_LAND && !(legs & A_DUCK))
 	{
 		sync(); if (now >= s.blend[0]) Ahead(s, step);
-		const Clip& c = s.set->c[s.clip];
+		const Clip& c = s.set->c[s.clip]; bool over;
 		if (s.clip == LEAP && v > 40.0f * sc) { const float vc = SpeedAt(c, s.f) * sc; float r = vc > 20 ? v / vc : 1; s.rate = r < .8f ? .8f : r > 1.6f ? 1.6f : r; }
-		if (s.clip == LEAP ? s.f >= c.n - 3.0f || v < 30.0f * sc && s.f > c.m[1] + 5 : s.f >= c.n - 3.0f || s.f > c.m[1] + 17 || wants && s.f > c.m[1] + 4)
-		{ if (wants) { s.state = S_RUN; s.clip = -1; } else End(e, s, 260, "landed"); }
+		if (s.clip == LEAP) over = s.f >= c.n - 3.0f || v < 30.0f * sc && s.f > c.m[1] + 5;
+		else if (s.clip == HLAND || s.clip == HDEEP)
+		{
+			s.rate = keyed && s.f > c.m[1] - 2 ? 1.7f : 1.15f;                // somebody waits for him: up at once
+			over = s.f >= c.n - 3.0f || s.f >= c.m[2] || (wants || keyed) && s.f > c.m[1] + (s.clip == HDEEP ? 8 : 3);
+		}
+		else over = s.f >= c.n - 3.0f || s.f > c.m[1] + 17 || wants && s.f > c.m[1] + 4;
+		if (over) { if (wants) { s.state = S_RUN; s.clip = -1; } else End(e, s, 260, "landed"); }
 	}
 	else if (ground && legs & A_DUCK && v < 25.0f * sc && !Off("crouch"))
 	{
@@ -1016,10 +1221,11 @@ void MD_Loco_Update(gentity_t* e)
 		}
 	}
 
+	s.roll_anim = (legs & A_ROLL) != 0;
 	if (s.state != NONE && s.state != S_TURN && s.clip >= 0)
 	{
-		if (!s.own[1] && torso && s.state != S_AIR) { s.own[1] = true; s.shown[1] = -1; Show(e, s, 1, 180); }
-		if (s.own[1] && !torso) { s.own[1] = false; s.shown[1] = -1; }
+		if (!s.own[1] && Top(s, torso) && s.state != S_AIR) { s.own[1] = true; s.shown[1] = -1; Show(e, s, 1, 180); }
+		if (s.own[1] && !Top(s, torso)) { s.own[1] = false; s.shown[1] = -1; }
 		if (s.own[0]) Show(e, s, 0, 120);
 		if (s.own[1]) Show(e, s, 1, 120);
 		const Clip& c = s.set->c[s.clip]; const int i = static_cast<int>(s.f); const int d = c.f[i < 0 ? 0 : i >= c.n ? c.n - 1 : i].down;
@@ -1033,19 +1239,7 @@ void MD_Loco_Update(gentity_t* e)
 		{ const float d = AngleSubtract(s.foot_yaw, ps.viewangles[YAW]); if (fabsf(d) > 75.0f || legs & (A_SIDE | A_BACK)) s.foot_yaw = e->client->renderInfo.legsYaw; }
 	}
 	else if (s.state == NONE) s.feet = false;
-	if (c_debug->integer == 6)
-	{// every bone as it is drawn, for pictures of the real model
-		static const char* const bones[] = { "model_root", "pelvis", "Motion", "lfemurYZ", "lfemurX", "ltibia", "ltalus", "rfemurYZ", "rfemurX", "rtibia", "rtalus", "lower_lumbar", "upper_lumbar", "thoracic", "cervical", "cranium",
-			"rclavical", "rhumerus", "rhumerusX", "rradius", "rradiusX", "rhand", "r_d1_j1", "r_d1_j2", "r_d2_j1", "r_d2_j2", "r_d4_j1", "r_d4_j2", "lclavical", "lhumerus", "lhumerusX", "lradius", "lradiusX", "lhand",
-			"l_d4_j1", "l_d4_j2", "l_d2_j1", "l_d2_j2", "l_d1_j1", "l_d1_j2", "ltail", "rtail" };
-		gi.Printf("@@ %d %d %s %.1f %s %.1f %.1f\n", now, e->s.number, s.state != NONE && s.clip >= 0 ? clip_names[s.clip] : "-", s.f, animTable[ps.legsAnim].name, ps.origin[0], ps.origin[1]);
-		for (const char* n : bones)
-		{
-			const int bolt = gi.G2API_AddBolt(&e->ghoul2[e->playerModel], n); if (bolt < 0) continue;
-			mdxaBone_t m; gi.G2API_GetBoltMatrix(e->ghoul2, e->playerModel, bolt, &m, vec3_origin, vec3_origin, now, nullptr, vec3_origin);
-			gi.Printf("@b %s %.4f %.4f %.4f %.3f %.4f %.4f %.4f %.3f %.4f %.4f %.4f %.3f\n", n, m.matrix[0][0], m.matrix[0][1], m.matrix[0][2], m.matrix[0][3], m.matrix[1][0], m.matrix[1][1], m.matrix[1][2], m.matrix[1][3], m.matrix[2][0], m.matrix[2][1], m.matrix[2][2], m.matrix[2][3]);
-		}
-	}
+	if (c_debug->integer == 6) Dump(e, s);
 	if (c_debug->integer == 5)
 	{// the whole skeleton, for pictures of it
 		static const char* const names[] = { "pelvis", "lfemurYZ", "ltibia", "ltalus", "rfemurYZ", "rtibia", "rtalus", "thoracic", "cranium", "rhumerus", "rradius", "rhand", "lhumerus", "lradius", "lhand" };
@@ -1088,6 +1282,7 @@ float MD_Loco_Pace(gentity_t* e, const int anim, const float speed)
 {
 	Cvars(); Load();
 	if (!e || !e->client || !c_pace->integer || speed <= 0 || in_camera || MD_WeightAmount() <= 0 || e->client->ps.pm_flags & PMF_DUCKED) return speed;
+	if (e->s.number < 0 || e->s.number >= MAX_GENTITIES || !st_[e->s.number].found) return speed;                         // a skeleton we do not know
 	const int k = Kind(anim);
 	if (!(k & A_GAIT) || k & A_RUN && c_pace->integer < 2) return speed;
 	const Gait* g = GaitOf(e, anim); if (!g) return speed;

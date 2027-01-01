@@ -1,49 +1,36 @@
-WEIGHT MODE 3 for Movie Duels Build 18                                 31 December 2026
+WEIGHT MODE 4 for Movie Duels Build 18                                   1 January 2027
 
-Start      1 Install weight mode.bat        (5 to 15 minutes, close the game first)
-Go back    Undo weight mode.bat
+Start      1 Install weight mode 4.bat        (5 to 15 minutes, close the game first)
+Go back    Undo weight mode 4.bat             (back to weight mode 3 with the lightning catch)
 
-It needs Python 3, Visual Studio 2022 and about 1 GB of room on D:. The game is touched only after the
-build is finished. Before that StudioCore.dll and MD\zzz_zz_dooku_clips.pk3 are copied to
-GameData\backup-before-weight-mode.
+It needs Python 3, Visual Studio 2022 and about 2 GB of room on D:. The game is touched only after the build
+is finished. What is replaced is copied to GameData\backup-before-weight-4 first.
 
-NEW IN VERSION 3 (just run 1 Install weight mode.bat again, over version 2)
-  Walking, forward, backward and sideways: the steps fit the speed, the standing foot stays where it is.
-  Walking has its own start and its own stop.
-  Strikes: he steps into the blow, one foot is lifted and set down, the other holds.
-  Defense: a parry gives way with a step back, a broken guard with a bigger one. On the move it brakes him.
-  Jump to the side or back: it carries him there. Landing, he stops on the outer leg, or with the other
-  key held he pushes off to the other side (zigzag).
-  Landings keep most of the speed. The game stopped him dead at every landing.
-  He leans into turns and stops, the knees take a landing.
+NEW
+  Everybody moves with weight now. Own stance, start, stops, turns, side and back steps, walk start and stop for
+  Dooku, Qui-Gon, Luke, Ben Kenobi, Starkiller, Ahsoka, Cal, Kylo Ren, Rey, Grievous (two and four arms), battle
+  droids, super battle droids, and one set for every other Jedi or civilian. The nine from before stay as they were.
+  People with guns (clones, troopers, Jango ...): the legs are ours, the arms and the aim stay the game's.
+  High jumps: a take-off with the whole body, one knee up, he reaches for the floor when it comes. Three landings:
+  light, middle, deep. He needs a moment to come up out of a deep one.
+  Rolls forward are captured ones and carry his speed. With the key held he runs out of it. Off a very deep fall
+  with speed and the forward key he rolls by himself (not Vader, Sidious, Plagueis, Dooku, Ben, Grievous, droids).
+  Runs, walks and sprints are still Dennis's.
+  Film Duels: between the duels everything above works there too. In the duels, giving ground, coming after and
+  circling now have captured steps, and the hips go over the standing foot. The strikes are not touched.
 
-NEW IN VERSION 2
-  The left arm is fixed. Dennis's runs, walks and sprints play again. Side steps and steps back.
-  Maul, Plagueis and Sidious stop upright.
+FIXED
+  With the saber on the belt, or a gun in the hands, every stop was cut off at once.
+  Every change back into a run was cut after two frames. It now blends to its end.
 
-WHAT IT DOES
-  Start and stop forward, to both sides and backward, turning round in the run, a big turn on the spot
-  (also NPCs that turn to you), crouch down and up, standing and running jump with the landing.
-  Own moves: Obi-Wan, Anakin, Yoda, Sidious (two), Vader (fast walk, never a run), Mace, Maul, Plagueis.
-  Everyone else with a saber uses Obi-Wan's or Maul's. Attack, block and Force come first at any moment.
-
-CONSOLE
-  md_weight 1          on (0 off, as before)
-  md_weightFeet 1      feet hold and step (0 off: the legs as in version 2)
-  md_weightLean 1      how much he leans, for example 0.5 or 1.5
-  md_weightStep 1      how far he steps into a strike or back from one (0 none, 1.5 more)
-  md_weightPace 1      steps fit the speed: 0 no, 1 walks and side and back steps, 2 runs as well
-  md_weightRuns 0      0 Dennis's runs   1 the captured runs of version 1
-  md_weightOff ""      moves you want back from the game, for example  md_weightOff "jump crouch"
-                       words: start stop pivot side back turn jump crouch
-                              walk swing defense hop land      md_weightOff "" = all on
-  md_weightStop 0      0 short stops, full ones in film mode   1 always short   2 always full
-  md_weightMoves 1     0 only the momentum, the game's own clips
-  md_weightDebug 0     1 prints every move (send me this when something looks wrong)
+CONSOLE (new words)
+  md_weightOff "high"      high jumps as before          md_weightOff "roll"    rolls as before
+  All others as in version 3: start stop pivot side back turn jump crouch walk swing defense hop land
+  md_weight 0              everything off
 
 NOT IN IT
-  Film Duels: momentum only, its packs are not changed.
-  Cutscenes are left alone. Crouch walking keeps the game's own loop.
+  Rolls to the side and back, cartwheels and somersaults keep the game's moves (they land with weight).
+  Droideka and Jabba. The three Vader models with a skeleton of their own (BF2, Kenobi) in the Film Duels.
 
 WHEN IT STOPS
   It says why in the window. log.txt and build_log.txt in this folder have the rest.

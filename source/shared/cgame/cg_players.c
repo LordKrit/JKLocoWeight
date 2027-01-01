@@ -62,6 +62,7 @@ constexpr auto CG_SWINGSPEED = 0.3f;
 #include <weapons.h>
 #ifdef SP_GAME
 #include "md_filmduel.h"
+#include "md_catch.h"
 #endif
 #include <rd-common/mdx_format.h>
 #include <surfaceflags.h>
@@ -39303,6 +39304,7 @@ if (tr.fraction < 1.0f || Q_flrand(0.0f, 1.0f) > 0.94f || always_do)
 						cgs.model_draw, cent->currentState.modelScale);
 					gi.G2API_GiveMeVectorFromMatrix(boltMatrix, ORIGIN, cent->gent->client->renderInfo.handLPoint);
 				}
+				MD_Catch_Draw(cent); // lightning in his hands (md_catch.cpp)
 				if (cent->gent->footLBolt != -1)
 				{
 					//get the feet

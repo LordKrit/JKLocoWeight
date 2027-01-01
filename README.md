@@ -2,7 +2,7 @@
 
 Real locomotion for Jedi Knight: Jedi Academy / Movie Duels (single player): characters have weight. They start, brake, turn round and land with their whole body, the standing foot carries them, and they step into a strike. Captured motion plus a foot layer that works on the finished pose.
 
-This is version 3, from LordKrit's own Movie Duels Build 18 (1 January 2027).
+This is version 4, from LordKrit's own Movie Duels Build 18 (1 January 2027).
 
 ## What it does
 
@@ -15,9 +15,12 @@ This is version 3, from LordKrit's own Movie Duels Build 18 (1 January 2027).
 | **Defence** | a parry gives way with a step back, a broken guard with a bigger one. On the move it brakes him for a moment |
 | **Jumps** | to the side and back they carry him there. Landing keeps most of the speed (the game stops everybody dead at every landing), then he stops on the outer leg, or pushes off to the other side: zigzag |
 | **Crouch, jump, running jump** | down, up, take-off and landing |
+| **High jumps** | take-off with the whole body, one knee up, he reaches for the floor by the time that is left. Light, middle and deep landing by the depth of the fall, also out of the game's own somersaults |
+| **Rolls** | the roll forward is a captured one and carries his speed; with the key held he runs out of it. Off a very deep fall with speed he rolls by himself |
+| **Guns** | the legs are ours, arms and aim stay the game's |
 | **Lean** | by acceleration, and the knees take a landing |
 
-Own moves: Obi-Wan, Anakin, Yoda, Sidious (two), Vader (a fast walk, never a run), Mace, Maul, Plagueis. Everybody else with a saber uses the set that suits his style. Movie Duels' own runs, walks and sprints keep playing; the clips lead into them and out of them. Attack, block and Force come first at any moment.
+Own moves: Obi-Wan, Anakin, Yoda, Sidious (two), Vader (a fast walk, never a run), Mace, Maul, Plagueis, Dooku, Qui-Gon, Luke, Ben Kenobi, Starkiller, Ahsoka, Cal, Kylo Ren, Rey, Grievous (two and four arms), battle droid, super battle droid, one set for everybody with a gun and one for every other Jedi or civilian. Movie Duels' own runs, walks and sprints keep playing; the clips lead into them and out of them. Attack, block and Force come first at any moment.
 
 ## Folders
 
@@ -27,7 +30,7 @@ Own moves: Obi-Wan, Anakin, Yoda, Sidious (two), Vader (a fast walk, never a run
 | [patches/](patches/) | The same hooks alone, for a tree of your own |
 | [installer/](installer/) | The clips (`install/frames_weight.bin`, `install/md_loco.bin`) and the programs that put them into the skeletons |
 | [tools/clips/](tools/clips/) | Everything that makes the clips from the captures: `build.sh` |
-| [mocap/](mocap/) | The 42 captures used (CMU, bvh) |
+| [mocap/](mocap/) | The 47 captures used (CMU, bvh) |
 | [tools/test_view/](tools/test_view/), [tools/film/](tools/film/) | Test and preview scripts as used here. Their paths are those of the work machine |
 | [tests/](tests/) | Console scripts that play all moves: `exec weight_all_moves` |
 
@@ -41,13 +44,13 @@ Own moves: Obi-Wan, Anakin, Yoda, Sidious (two), Vader (a fast walk, never a run
 git apply patches/movie_duels_1_jan_2027.patch
 ```
 
-then copy `md_loco.cpp/.h` and `md_feet.cpp/.h` from `source/code/game/`, and the two small headers from `patches/standalone/`, into `code/game/`. Do not copy `md_modern.cpp/.h` and `md_filmduel.h` from `source/` in this case: the two small headers stand in for them.
+then `git apply patches/keep_blend.patch` (new in version 4: the blends back into the game's runs are no longer cut off), then copy `md_loco.cpp/.h` and `md_feet.cpp/.h` from `source/code/game/`, and the two small headers from `patches/standalone/`, into `code/game/`. Do not copy `md_modern.cpp/.h` and `md_filmduel.h` from `source/` in this case: the two small headers stand in for them.
 
 Build `MovieDuels-gamex86_64` as usual.
 
 ## The clips
 
-24,755 frames go behind the last frame of the skeleton. Every frame that is there keeps its number, so `animation.cfg` stays as it is. `ext_data/md_loco.bin` tells the game where they begin.
+60,621 frames go behind the last frame of the skeleton. Every frame that is there keeps its number, so `animation.cfg` stays as it is. `ext_data/md_loco.bin` tells the game where they begin.
 
 ```
 cd installer
@@ -58,7 +61,9 @@ Do this for every skeleton that should have them (`_humanoid.gla`, and `pal_f9.g
 
 Clips of other mods may be added behind these later. Without `md_loco.bin` only momentum and the foot layer work.
 
-`1 Install weight mode.bat` is the installer for LordKrit's own folder: it expects `src_build18.zip` one folder up and the files of `source/` in `installer/add/`.
+Skeletons of their own and the ones of the Film Duels hold the clips at another place: `ext_data/md_loco_more.bin` says where (made by `tools/clips/more.py`). `skel.py` makes the pack for Grievous with four arms and the super battle droid, `film4.py` the one for the [Film Duels](https://github.com/LordKrit/Film_Duels): the clips behind their frames, and captured steps in the pauses of a duel (`tools/clips/filmsteps.cpp`).
+
+`1 Install weight mode 4.bat` is the installer for LordKrit's own folder: it expects `src_build18.zip` one folder up and the files of `source/` in `installer/add/`. His build also holds the lightning catch, which is in the [RendMD](https://github.com/LordKrit/RendMD) repository (`md_catch.cpp/.h`); `CMakeLists.txt` names it. The super battle droid's finished skeleton (`sbd.bin`) is not here because it is part of the game; without it `skel.py` leaves him out.
 
 ## Console
 
@@ -72,7 +77,7 @@ Clips of other mods may be added behind these later. Without `md_loco.bin` only 
 | `md_weightStep 1` | how far he steps into a strike or back from one |
 | `md_weightPace 1` | steps fit the speed: 1 walks, side and back steps, 2 runs as well |
 | `md_weightRuns 0` | 1 plays the captured runs instead of the game's |
-| `md_weightOff ""` | moves given back to the game: `start stop pivot side back turn jump crouch walk swing defense hop land` |
+| `md_weightOff ""` | moves given back to the game: `start stop pivot side back turn jump high roll crouch walk swing defense hop land` |
 | `md_weightDebug 0` | 1 prints every move |
 
 ## Build the clips yourself
@@ -81,12 +86,12 @@ Clips of other mods may be added behind these later. Without `md_loco.bin` only 
 tools/clips/build.sh <folder with pal_f9.gla and animation.cfg>
 ```
 
-Linux, g++ and Python 3, about half a minute. The result is byte for byte what lies in `installer/install`. The skeleton is part of the game and not in this repository.
+Linux, g++ and Python 3, under a minute. The result is byte for byte what lies in `installer/install`. The skeleton is part of the game and not in this repository.
 
 ## Good to know
 
-- Tested in the real game (MinGW build, classic renderer): the nine characters, NPC fights, save and load, death, switching off. The patch for the published source was compiled, not played.
-- Guns, cutscenes and crouch walking are left to the game. Characters with a skeleton of their own have no clips, only momentum and feet.
+- Tested in the real game (MinGW build, classic renderer): the nine characters of version 3, Dooku, Qui-Gon, Grievous with four arms, a man with a blaster, NPC fights, save and load, death, switching off, and the Film Duels. The other new sets were looked at on the model outside the game, the super battle droid only as bones. The patches for the published source were compiled, not played.
+- Cutscenes, crouch walking and rolls to the side and back are left to the game. Droideka and Jabba have no clips.
 - The renderer mixes a part of the last pose into the next one (`r_Ghoul2AnimSmooth`). `md_feet.cpp` switches that off for the moment it reads the pose, otherwise its own correction comes back at it.
 
 ## Credits

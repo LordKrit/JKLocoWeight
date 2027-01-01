@@ -6,7 +6,7 @@
 import sys, os, struct
 import clipsw
 def main(src, dst, table):
-    D = clipsw.data(); d = open(src, 'rb').read(); n = clipsw.head(d)[0]
+    D = clipsw.data(False); d = open(src, 'rb').read(); n = clipsw.head(d)[0]
     out, k = clipsw.extend(d, D, n); t = bytearray(D[4]); struct.pack_into('<i', t, 4, n)
     open(dst, 'wb').write(out); open(table, 'wb').write(t); print('%s: %d -> %d frames' % (os.path.basename(src), n, k))
 if __name__ == '__main__':

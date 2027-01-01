@@ -1,0 +1,109 @@
+# Weight mode 4 for Movie Duels Build 18.     weight4.py check | source | install | undo      (started by the .bat files)
+# Everything that is replaced goes to GameData\backup-before-weight-4 first. Undo puts it back.
+import os, sys, json, shutil, zipfile, subprocess, glob
+import clipsw, skel, film4
+HERE = os.path.dirname(os.path.abspath(__file__)); J = os.path.join
+GD = os.environ.get('GD') or r'D:\Steam\steamapps\common\Jedi Academy\GameData'
+SRC = os.environ.get('SRC18') or J(os.path.dirname(HERE), 'src_build18.zip')
+BK, STATE, DLL = J(GD, 'backup-before-weight-4'), J(HERE, 'state.json'), 'StudioCore.dll'
+PACK, PATCH, SKEL = J('MD', 'zzz_zz_dooku_clips.pk3'), J('MD', 'zzz_zz_dooku_clips_weight.pk3'), J('MD', 'zzz_zz_weight_skeletons.pk3')      # PATCH: the small one of 1 January, now in the clips pack
+FILM, FDIR = J('MD_FilmDuels', 'zzz_zz_zz_zz_zz_film_duels_weight.pk3'), J(GD, 'MD_FilmDuels')
+KNOWN = 14145024                                                                    # StudioCore.dll of 1 January, 01:10 (Build 18, weight mode 3, lightning catch)
+class Stop(Exception): pass
+lines = []
+def say(s=''): print('  ' + s, flush=True); lines.append(s)
+def runs():
+    try: return 'movieduels-' in subprocess.run(['tasklist'], capture_output=True, text=True).stdout.lower()
+    except Exception: return False
+def closed():
+    if runs(): raise Stop('Movie Duels is running. Close the game and the launcher and start this again')
+def adds():
+    for r, _, f in os.walk(J(HERE, 'add')):
+        for x in f: p = J(r, x); yield os.path.relpath(p, J(HERE, 'add')).replace('\\', '/'), p
+def size(rel): p = J(GD, rel); return os.path.getsize(p) if os.path.isfile(p) else None
+def load(): return json.load(open(STATE)) if os.path.isfile(STATE) else {}
+def save(s):
+    with open(STATE + '.part', 'w') as f: json.dump(s, f, indent=1)
+    os.replace(STATE + '.part', STATE)
+def check():
+    for f in (DLL, PACK):
+        if size(f) is None: raise Stop('%s was not found in %s' % (f, GD))
+    if not os.path.isfile(SRC): raise Stop('src_build18.zip is not in the folder above this one')
+    s, n = load(), size(DLL)
+    if n not in (KNOWN, s.get('dll')): raise Stop('StudioCore.dll is not the one this was made from (%d instead of %d bytes), something newer could get lost. Tell Claude: weight 4, other StudioCore %d' % (n, KNOWN, n))
+    base = json.load(open(J(HERE, 'install', 'base.json')))
+    with zipfile.ZipFile(SRC) as z: have = {i.filename.replace('\\', '/'): i.CRC for i in z.infolist()}
+    for n, c in base.items():
+        if have.get(n) != c: raise Stop('src_build18.zip is not the one this was made for (%s is different). Tell Claude: weight 4, other source' % n)
+    closed(); clipsw.data()
+    G, was = clipsw.scan(J(GD, PACK)); say('clips pack: ' + ', '.join('%s %d frames' % (k.split('/')[-1], v) for k, v in G.items()) + (', with an earlier weight mode' if was else ''))
+    if len(G) < 3 or len(set(G.values())) != 1: raise Stop('the clips pack is not as expected. Tell Claude: weight 4, clips pack')
+    for p in glob.glob(J(glob.escape(J(GD, 'MD')), '*.pk3')):                       # a later pack with full skeletons of its own would hide ours
+        n = os.path.basename(p)
+        if n.upper() <= os.path.basename(PACK).upper(): continue
+        try: g, _ = clipsw.scan(p)
+        except Exception: continue
+        if g: raise Stop('%s has full skeletons of its own and comes after the clips pack. Tell Claude: weight 4, %s' % (n, n))
+    film = sum(os.path.getsize(p) for p in glob.glob(J(glob.escape(FDIR), '*.pk3')) if os.path.basename(p) != os.path.basename(FILM)) if os.path.isdir(FDIR) else 0
+    need = size(PACK) * 2.4 + 2e8 + (7.5e8 if film else 0); free = shutil.disk_usage(GD).free; say('%.1f GB free on the drive of the game, %.1f GB needed' % (free / 1e9, need / 1e9))
+    if free < need: raise Stop('not enough room on the drive of the game')
+def source():
+    for n, p in adds(): d = J(HERE, 'src', *n.split('/')); os.makedirs(os.path.dirname(d), exist_ok=True); shutil.copyfile(p, d)
+    say('source: %d files put in' % sum(1 for _ in adds()))
+def keep(rel):
+    if size(rel) is None: return
+    d = J(BK, rel); os.makedirs(os.path.dirname(d), exist_ok=True)
+    if os.path.isfile(d): say('backup: %s is there already' % rel); return          # the one from before version 4
+    shutil.copy2(J(GD, rel), d + '.part')
+    if os.path.getsize(d + '.part') != size(rel): raise Stop('%s could not be backed up' % rel)
+    os.replace(d + '.part', d); say('backup: ' + rel)
+def put(src, rel):
+    try:
+        if os.path.isfile(J(GD, rel)): os.chmod(J(GD, rel), 0o666)                  # a write-protected file can't be replaced in Windows
+        os.replace(src, J(GD, rel))
+    except PermissionError: raise Stop('%s is in use. Close the game and the launcher and start this again' % rel)
+def gone(rel):
+    if size(rel) is None: return
+    try: os.chmod(J(GD, rel), 0o666); os.remove(J(GD, rel))
+    except PermissionError: raise Stop('%s is in use. Close the game and the launcher and start this again' % rel)
+def install():
+    closed(); new = J(HERE, 'out', DLL)
+    if not os.path.isfile(new) or os.path.getsize(new) < 5e6: raise Stop('out\\%s is missing' % DLL)
+    s = load(); keep(DLL); keep(PACK); keep(PATCH); s['on'] = True; save(s); os.makedirs(BK, exist_ok=True)
+    # everything is made first, then put in
+    a, b, c = J(BK, 'new_clips.pk3'), J(BK, 'new_skeletons.pk3'), J(BK, 'new_film.pk3')
+    say('clips pack (a minute or two)...'); clipsw.pack(J(GD, PACK), a, clipsw.data(), say)
+    say('other skeletons...'); done = skel.pack(J(GD, 'MD'), b, say); say('      with the steps of the weight mode: ' + (', '.join(done) or 'none found'))
+    film = False
+    if glob.glob(J(glob.escape(FDIR), '*film_duels*.pk3')):
+        say('Film Duels (a minute or two)...')
+        try: film4.pack(FDIR, c, say); film = True
+        except clipsw.Bad as e: say('      left as they are: %s. Tell Claude: weight 4, film duels' % e)
+    else: say('Film Duels are not installed, nothing to do for them')
+    put(a, PACK); s['pack'] = size(PACK); save(s); gone(PATCH)
+    if done: put(b, SKEL); s['skel'] = size(SKEL)
+    if film: put(c, FILM); s['film'] = size(FILM)
+    save(s); shutil.copy2(new, J(GD, DLL + '.new')); put(J(GD, DLL + '.new'), DLL); s['dll'] = size(DLL); save(s); say('weight mode 4 is in the game' + (' and in the Film Duels' if film else ''))
+def undo():
+    closed(); s = load()
+    if not s.get('on'): raise Stop('weight mode 4 is not installed from here')
+    for rel, k in ((DLL, 'dll'), (PACK, 'pack')):                                   # something installed later must not be thrown away
+        b = J(BK, rel); n = size(rel)
+        if n and k in s and n != s[k] and not (os.path.isfile(b) and n == os.path.getsize(b)): raise Stop('%s was changed again after weight mode 4. Undo that one first, or tell Claude: weight 4 undo' % rel)
+    for rel in (DLL, PACK, PATCH):
+        b = J(BK, rel)
+        if os.path.isfile(b): shutil.copy2(b, J(GD, rel + '.new')); put(J(GD, rel + '.new'), rel); say('back: ' + rel)
+    for rel, k in ((SKEL, 'skel'), (FILM, 'film')):
+        if k in s and size(rel) is not None: gone(rel); say('taken out: ' + rel)
+    save({}); say('the game is as it was before, with weight mode 3. The copies stay in ' + BK)
+if __name__ == '__main__':
+    code = 0; mode = sys.argv[1] if len(sys.argv) > 1 else 'check'
+    try: {'check': check, 'source': source, 'install': install, 'undo': undo}[mode]()
+    except (Stop, clipsw.Bad) as e: say(); say('STOPPED: %s' % e); code = 1
+    except OSError as e: say(); say('STOPPED: %s%s' % (e, '. The drive is full' if e.errno == 28 or getattr(e, 'winerror', 0) == 112 else '')); code = 1
+    except MemoryError: say(); say('STOPPED: not enough memory. Close other programs and start this again'); code = 1
+    except Exception:
+        import traceback
+        say(traceback.format_exc()); say('STOPPED: an error in the script. Tell Claude: weight 4 stopped'); code = 1
+    with open(J(HERE, 'log.txt'), 'a', encoding='utf-8') as f: f.write('---- %s\n' % mode + '\n'.join(lines) + '\n')
+    sys.exit(code)

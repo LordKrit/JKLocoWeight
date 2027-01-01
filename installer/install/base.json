@@ -6,5 +6,13 @@
  "code/game/md_modern.cpp": 3547108637,
  "code/game/md_filmduel.cpp": 1790005618,
  "shared/game/bg_public.h": 2595373020,
- "shared/game/g_local.h": 1352426069
+ "shared/game/g_local.h": 1352426069,
+ "shared/game/g_main.c": 1707430022,
+ "shared/game/g_active.c": 2041559,
+ "shared/game/wp_saber.c": 4271000716,
+ "code/cgame/dr_tool.h": 694615946,
+ "code/cgame/dr_core.h": 3422142389,
+ "code/cgame/dr_ui.cpp": 2652087762,
+ "code/cgame/dr_run.cpp": 2856256295,
+ "code/cgame/dr_core.cpp": 2945084175
 }
