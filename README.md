@@ -82,6 +82,7 @@ Skeletons of their own and the ones of the Film Duels hold the clips at another 
 | `md_weightDennis 1` | walks, jumps and landings are the mod's animations as they are; 0 the legs and landings of the fourth pass |
 | `md_weightAir 1` | with `md_weightDennis 0`: legs in the air and landings of each character |
 | `md_weightGrievous 1` | his gaits by `md_griev.h` |
+| `md_hiltDangle 1` | how much a saber swings on the belt: 0 not at all, up to 2 |
 | `md_holsterSwing 0` | 1: a holstered saber swings as the renderer has it (`r_holsterPhysics`) |
 | `md_saberBelt 1` | saber off = on the belt: 0 never, 1 the player, 2 everybody |
 | `md_weightRuns 0` | 1 plays the captured runs instead of the game's |
@@ -169,3 +170,8 @@ Measure: the player jumps, landings and walks of each hero in Star Wars Battlefr
 - **Grievous:** `md_griev.h` has the form of the keys but no keys. Those in LordKrit's build were sampled from a game he owns and are not published.
 - Strikes out of a stop: the feet went up to 16 units in one picture because the offset was measured against an animation that had just changed. It is measured from where the foot was seen last now. Worst in the same test: 6.8.
 - Hooks alone: `patches/walks_and_hilts.patch`, on top of `jumps_and_belt.patch`.
+
+### A saber that hangs on the belt (2 January 2027)
+- **The fifth pass had a mistake:** bones of `_humanoid` carry a scale of 0.64, tags do not. A hilt hung on the pelvis bone was drawn a third too small and out of place. `MD_Belt_Sized` takes the size of the bone out again. Anybody who bolts something to a bone of a Ghoul2 model meets this.
+- `MD_Hang_Make` (`md_belt.cpp`): looks up once, on the model as it stands, where the body ends at the height of the belt, hangs the hilt there by a knob near its upper end and leans it out until it lies on him. The knob of Count Dooku's hilt is the one on the model (as the clip on the film prop).
+- `MD_Hang_Pose` (called in `CG_Player` after `MD_Feet_Pose`): a damped weight on a string, driven by how the clip speeds up and slows down; the thigh takes it along. About 6 degrees to either side when walking.

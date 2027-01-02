@@ -39144,6 +39144,7 @@ if (tr.fraction < 1.0f || Q_flrand(0.0f, 1.0f) > 0.94f || always_do)
 					//Deal with facial expressions
 					CG_G2PlayerHeadAnims(cent);
 					MD_Feet_Pose(cent, ent.axis, cent->lerpOrigin); // weight mode: standing feet stand, steps in strikes, lean (md_feet.cpp)
+					MD_Hang_Pose(cent, ent.axis, cent->lerpOrigin); // the hilt on the belt swings a little (md_belt.cpp)
 					{
 						// a ragdoll of the physics world (g_ragphys.cpp, DH 2026-12-11): its bones are turned as its parts lie now,
 						// and the model is drawn where its pelvis is on the hips part

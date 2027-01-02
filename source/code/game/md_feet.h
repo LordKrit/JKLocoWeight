@@ -22,3 +22,4 @@ bool MD_Feet_Fights(int anim);                                           // a st
 void MD_Feet_Pose(centity_s* cent, const float (*axis)[3], const float* origin);      // cg_players.c, after the angles of the spine are set
 bool MD_Feet_Grievous(gentity_s* ent);                                   // his legs are moved by md_feet.cpp: no clips of the weight mode for his gaits
 float MD_Feet_GrievousPace(const gentity_s* ent, float speed, float cycles);
+void MD_Hang_Pose(centity_s* cent, const float (*axis)[3], const float* origin);      // md_belt.cpp: the hilt on the belt

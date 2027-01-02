@@ -527,6 +527,8 @@ static vec3_t saberHolsterHipExtra = { 0.0f, 0.0f, 0.0f };
 // those swings behind him and is pushed about by his legs (r_holsterPhysics of the renderers); the same place, taken from the
 // bone that carries it, stands still.  md_holsterSwing 1: it swings as before.  m: the turn and the offset of the hilt on the tag
 extern void MD_Belt_Clear(gentity_t* ent, int hilt, const char* bone, mdxaBone_t* r);
+extern mdxaBone_t MD_Belt_Sized(gentity_t* ent, const char* bone, mdxaBone_t r);
+extern bool MD_Hang_Make(gentity_t* ent, int hilt, CGhoul2Info_v& body, int at, const mdxaBone_t& tag, mdxaBone_t* r);
 static qboolean G_HolsterFixed(gentity_t* ent, const int hilt, const int bolt_num, const mdxaBone_t& m)
 {
 	static cvar_t* swing = nullptr;
@@ -550,8 +552,7 @@ static qboolean G_HolsterFixed(gentity_t* ent, const int hilt, const int bolt_nu
 	const bool ok = gi.G2API_GetBoltMatrix(body, at, bolt_num, &t, none, none, level.time, nullptr, one)
 		&& gi.G2API_GetBoltMatrix(body, at, pelvis, &a, none, none, level.time, nullptr, one)
 		&& gi.G2API_GetBoltMatrix(body, at, chest, &b, none, none, level.time, nullptr, one);
-	gi.G2API_CleanGhoul2Models(body);
-	if (!ok) return qfalse;
+	if (!ok) { gi.G2API_CleanGhoul2Models(body); return qfalse; }
 	const auto far_off = [&t](const mdxaBone_t& q) { float d = 0; for (int i = 0; i < 3; i++) d += (t.matrix[i][3] - q.matrix[i][3]) * (t.matrix[i][3] - q.matrix[i][3]); return d; };
 	const bool low = far_off(a) <= far_off(b); const mdxaBone_t& on = low ? a : b;
 	mdxaBone_t r{};                                                      // on^-1 * t * m
@@ -560,10 +561,12 @@ static qboolean G_HolsterFixed(gentity_t* ent, const int hilt, const int bolt_nu
 		float tm[3]; for (int k = 0; k < 3; k++) tm[k] = t.matrix[k][0] * m.matrix[0][j] + t.matrix[k][1] * m.matrix[1][j] + t.matrix[k][2] * m.matrix[2][j] + (j == 3 ? t.matrix[k][3] - on.matrix[k][3] : 0);
 		r.matrix[i][j] = on.matrix[0][i] * tm[0] + on.matrix[1][i] * tm[1] + on.matrix[2][i] * tm[2];
 	}
-	for (int i = 0; i < 3; i++) for (int j = 0; j < 4; j++) if (r.matrix[i][j] != r.matrix[i][j] || fabsf(r.matrix[i][j]) > 200) return qfalse;
-	MD_Belt_Clear(ent, hilt, low ? "pelvis" : "thoracic", &r);              // md_belt.cpp: beside him, not in him
+	for (int i = 0; i < 3; i++) for (int j = 0; j < 4; j++) if (r.matrix[i][j] != r.matrix[i][j] || fabsf(r.matrix[i][j]) > 200) { gi.G2API_CleanGhoul2Models(body); return qfalse; }
+	const bool hangs = low && MD_Hang_Make(ent, hilt, body, at, t, &r);      // md_belt.cpp: on a hip it hangs by its knob
+	gi.G2API_CleanGhoul2Models(body);
+	if (!hangs) MD_Belt_Clear(ent, hilt, low ? "pelvis" : "thoracic", &r);              // md_belt.cpp: beside him, not in him
 	gi.G2API_AttachG2Model(&ent->ghoul2[hilt], &ent->ghoul2[ent->playerModel], low ? pelvis : chest, ent->playerModel);
-	gi.G2API_SetBoneAnglesMatrix(&ent->ghoul2[hilt], "ModView internal default", r, BONE_ANGLES_PREMULT, nullptr, 0, 0);
+	gi.G2API_SetBoneAnglesMatrix(&ent->ghoul2[hilt], "ModView internal default", MD_Belt_Sized(ent, low ? "pelvis" : "thoracic", r), BONE_ANGLES_PREMULT, nullptr, 0, 0);
 	return qtrue;
 }
 

@@ -207,13 +207,43 @@ def walks():
     if not os.path.isfile(d): os.makedirs(WBK, exist_ok=True); shutil.copy2(J(GD, DLL), d + '.part'); os.replace(d + '.part', d); say('backup: backup-before-walks\\' + DLL)
     shutil.copy2(new, J(GD, DLL + '.new')); put(J(GD, DLL + '.new'), DLL); s['dll'] = size(DLL); save(s); say('the walks, Grievous and the hilts are in the game')
 def walks_undo():
+    if os.path.isfile(J(FBK, DLL)): raise Stop('"6 Face9 revision.bat" came later: start "Undo Face9 revision.bat" first')
     closed(); s = load(); d = J(WBK, DLL)
     if not os.path.isfile(d): raise Stop('there is no copy in ' + WBK)
     if size(DLL) not in (None, s.get('dll')): raise Stop('StudioCore.dll was changed again after this. Undo that one first')
     shutil.copy2(d, J(GD, DLL + '.new')); put(J(GD, DLL + '.new'), DLL); s['dll'] = size(DLL); save(s); os.remove(d); say('as before')
+# ---- Face9 revision (6 Face9 revision.bat): only the game file
+FBK = J(GD, 'backup-before-face9-revision')
+def face_check(): jump_check('face9')
+def face():
+    closed(); new = J(HERE, 'out', DLL)
+    if not os.path.isfile(new) or os.path.getsize(new) < 5e6: raise Stop('out\\%s is missing' % DLL)
+    s = load(); d = J(FBK, DLL)
+    if not os.path.isfile(d): os.makedirs(FBK, exist_ok=True); shutil.copy2(J(GD, DLL), d + '.part'); os.replace(d + '.part', d); say('backup: backup-before-face9-revision\\' + DLL)
+    shutil.copy2(new, J(GD, DLL + '.new')); put(J(GD, DLL + '.new'), DLL); s['dll'] = size(DLL); save(s); say('the Face9 revision is in the game')
+def face_undo():
+    if os.path.isfile(J(HBK, DLL)): raise Stop('"7 Saber on the belt.bat" came later: start "Undo saber on the belt.bat" first')
+    closed(); s = load(); d = J(FBK, DLL)
+    if not os.path.isfile(d): raise Stop('there is no copy in ' + FBK)
+    if size(DLL) not in (None, s.get('dll')): raise Stop('StudioCore.dll was changed again after this. Undo that one first')
+    shutil.copy2(d, J(GD, DLL + '.new')); put(J(GD, DLL + '.new'), DLL); s['dll'] = size(DLL); save(s); os.remove(d); say('as before')
+# ---- how a saber hangs on the belt (7 Saber on the belt.bat): only the game file
+HBK = J(GD, 'backup-before-saber-belt')
+def hilt_check(): jump_check('saber on the belt')
+def hilt():
+    closed(); new = J(HERE, 'out', DLL)
+    if not os.path.isfile(new) or os.path.getsize(new) < 5e6: raise Stop('out\\%s is missing' % DLL)
+    s = load(); d = J(HBK, DLL)
+    if not os.path.isfile(d): os.makedirs(HBK, exist_ok=True); shutil.copy2(J(GD, DLL), d + '.part'); os.replace(d + '.part', d); say('backup: backup-before-saber-belt\\' + DLL)
+    shutil.copy2(new, J(GD, DLL + '.new')); put(J(GD, DLL + '.new'), DLL); s['dll'] = size(DLL); save(s); say('the saber on the belt is in the game')
+def hilt_undo():
+    closed(); s = load(); d = J(HBK, DLL)
+    if not os.path.isfile(d): raise Stop('there is no copy in ' + HBK)
+    if size(DLL) not in (None, s.get('dll')): raise Stop('StudioCore.dll was changed again after this. Undo that one first')
+    shutil.copy2(d, J(GD, DLL + '.new')); put(J(GD, DLL + '.new'), DLL); s['dll'] = size(DLL); save(s); os.remove(d); say('as before')
 if __name__ == '__main__':
     code = 0; mode = sys.argv[1] if len(sys.argv) > 1 else 'check'
-    try: {'check': check, 'source': source, 'install': install, 'undo': undo, 'legs_check': legs_check, 'legs': legs, 'legs_undo': legs_undo, 'straight_check': straight_check, 'straight': straight, 'straight_undo': straight_undo, 'jump_check': jump_check, 'jump': jump, 'jump_undo': jump_undo, 'walks_check': walks_check, 'walks': walks, 'walks_undo': walks_undo}[mode]()
+    try: {'check': check, 'source': source, 'install': install, 'undo': undo, 'legs_check': legs_check, 'legs': legs, 'legs_undo': legs_undo, 'straight_check': straight_check, 'straight': straight, 'straight_undo': straight_undo, 'jump_check': jump_check, 'jump': jump, 'jump_undo': jump_undo, 'walks_check': walks_check, 'walks': walks, 'walks_undo': walks_undo, 'face_check': face_check, 'face': face, 'face_undo': face_undo, 'hilt_check': hilt_check, 'hilt': hilt, 'hilt_undo': hilt_undo}[mode]()
     except (Stop, clipsw.Bad) as e: say(); say('STOPPED: %s' % e); code = 1
     except OSError as e: say(); say('STOPPED: %s%s' % (e, '. The drive is full' if e.errno == 28 or getattr(e, 'winerror', 0) == 112 else '')); code = 1
     except MemoryError: say(); say('STOPPED: not enough memory. Close other programs and start this again'); code = 1
