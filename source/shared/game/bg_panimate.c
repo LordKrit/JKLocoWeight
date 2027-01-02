@@ -8325,6 +8325,7 @@ extern float BG_LedgeAnimSpeed(const gentity_t * gent, int anim);
 
 extern bool MD_Loco_Keeps(gentity_t* ent, int part, int anim); // md_loco.cpp
 extern float MD_Loco_Pace(gentity_t* ent, int anim, float speed);
+extern int MD_Loco_LegsAs(gentity_t* ent, int anim, float* phase);
 extern float MD_Loco_FirstStep(gentity_t* ent, int from, int anim);
 void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
 	const int set_anim_parts, int anim, const int set_anim_flags,
@@ -8567,7 +8568,14 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
 		}
 	}
 
-	animSpeed = MD_Loco_Pace(gent, anim, animSpeed); // weight mode: a walk steps as fast as he goes (md_loco.cpp)
+	// weight mode: a walk steps as fast as he goes; with the saber away his legs take the longer walk of the same character (md_loco.cpp)
+	float legs_phase = 0.0f;
+	const int legs_as = anim_foot_move && !anim_restart && animSpeed > 0.0f && blend_time >= 0 ? MD_Loco_LegsAs(gent, anim, &legs_phase) : anim;
+	const bool legs_other = legs_as != anim;
+	const int legs_start = legs_other ? animations[legs_as].firstFrame : anim_start;
+	const int legs_end = legs_other ? animations[legs_as].firstFrame + animations[legs_as].numFrames : anim_end;
+	float legs_speed = MD_Loco_Pace(gent, legs_as, legs_other ? 50.0f / fabsf(animations[legs_as].frameLerp) : animSpeed);
+	animSpeed = legs_other ? legs_speed * cur_anim.numFrames / animations[legs_as].numFrames : legs_speed; // the arms swing with the legs
 
 	// GET VALUES FOR EXISTING BODY ANIMATION
 	//==========================================
@@ -8584,8 +8592,8 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
 		&body_current, &body_start, &body_end, &body_flags,
 		&body_speed,
 		nullptr);
-	const bool body_on_anim_now = body_animating && body_anim == anim && body_start == anim_start && body_end ==
-		anim_end;
+	const bool body_on_anim_now = body_animating && body_anim == anim && body_start == legs_start && body_end ==
+		legs_end;
 	bool body_match_tors_frame = false;
 
 	// GET VALUES FOR EXISTING TORSO ANIMATION
@@ -8616,12 +8624,29 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
 
 	// APPLY SYNC TO TORSO
 	//=====================
-	if (anim_sync && tors_play && !body_play && body_on_anim_now && (!tors_on_anim_now || tors_current != body_current))
+	float tors_at = -1.0f; // (legs_other) where the arms have to be for the step the legs are in
+	if (legs_other && body_on_anim_now)
+	{
+		float q = (body_current - static_cast<float>(legs_start)) / static_cast<float>(legs_end - legs_start) - legs_phase;
+		q -= floorf(q);
+		tors_at = static_cast<float>(anim_start) + q * static_cast<float>(anim_end - anim_start - 1);
+		if (tors_play)
+		{
+			float off = tors_on_anim_now ? fabsf(tors_current - tors_at) / static_cast<float>(anim_end - anim_start) : 1.0f;
+			off = off > 0.5f ? 1.0f - off : off;
+			if (off > 0.08f)
+			{
+				tors_match_body_frame = true;
+				anim_current = tors_at;
+			}
+		}
+	}
+	else if (anim_sync && !legs_other && tors_play && !body_play && body_on_anim_now && (!tors_on_anim_now || tors_current != body_current))
 	{
 		tors_match_body_frame = true;
 		anim_current = body_current;
 	}
-	if (anim_sync && body_play && !tors_play && tors_on_anim_now && (!body_on_anim_now || body_current != tors_current))
+	if (anim_sync && !legs_other && body_play && !tors_play && tors_on_anim_now && (!body_on_anim_now || body_current != tors_current))
 	{
 		body_match_tors_frame = true;
 		anim_current = tors_current;
@@ -8645,7 +8670,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
 	if (!anim_restart)
 	{
 		tors_play &= !(tors_on_anim_now && PM_AnimSpeedUnchanged(tors_speed, animSpeed) && !tors_match_body_frame);
-		body_play &= !(body_on_anim_now && PM_AnimSpeedUnchanged(body_speed, animSpeed) && !body_match_tors_frame);
+		body_play &= !(body_on_anim_now && PM_AnimSpeedUnchanged(body_speed, legs_speed) && !body_match_tors_frame);
 	}
 
 #ifndef FINAL_BUILD
@@ -8772,13 +8797,43 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
 		pm_setAnimStartQ = -1.0f;
 	}
 
+	float legs_first = -1.0f;
 	if (body_play && !body_on_anim_now && !body_match_tors_frame && !jet_blend_running && animSpeed > 0.0f)
 	{// weight mode: out of a strike or a stance the walk or run starts in the step his feet stand in, the arms with it (md_loco.cpp)
-		const float at = MD_Loco_FirstStep(gent, body_anim, anim);
-		if (at >= 0.0f && anim_start + at < anim_end)
+		const float at = MD_Loco_FirstStep(gent, body_anim, legs_as);
+		if (at >= 0.0f && legs_start + at < legs_end)
 		{
-			anim_current = anim_start + at;
+			if (legs_other)
+			{
+				legs_first = legs_start + at;
+				float q = at / static_cast<float>(legs_end - legs_start) - legs_phase;
+				q -= floorf(q);
+				anim_current = anim_start + q * static_cast<float>(anim_end - anim_start - 1);
+			}
+			else
+			{
+				anim_current = anim_start + at;
+			}
 		}
+	}
+
+	if (legs_other && legs_first < 0.0f && body_play && !body_on_anim_now && !jet_blend_running)
+	{// out of another walk or run: the arms begin in the step the legs will begin in (below)
+		float q = 0.0f;
+		if (body_animating && body_anim >= 0 && body_anim < MAX_ANIMATIONS && (PM_WalkingAnim(body_anim) || PM_RunningAnim(body_anim)) && body_end - body_start > 1)
+		{
+			q = (body_current - static_cast<float>(body_start)) / static_cast<float>(body_end - body_start);
+			const int old_step = PM_RightFootStepFrame(gent, body_start, body_end, cur_anim.glaIndex);
+			const int new_step = PM_RightFootStepFrame(gent, legs_start, legs_end, cur_anim.glaIndex);
+			if (g_gaitFootMatch && g_gaitFootMatch->integer && old_step >= 0 && new_step >= 0)
+			{
+				q = (body_current - static_cast<float>(old_step)) / static_cast<float>(body_end - body_start)
+					+ static_cast<float>(new_step - legs_start) / static_cast<float>(legs_end - legs_start);
+			}
+		}
+		q -= legs_phase;
+		q -= floorf(q);
+		anim_current = anim_start + q * static_cast<float>(anim_end - anim_start - 1);
 	}
 
 	// PLAY ON THE TORSO
@@ -8857,6 +8912,16 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
 	//========================
 	if (body_play)
 	{
+		const int anim_start = legs_start, anim_end = legs_end; // (the walk the legs take, MD_Loco_LegsAs)
+		float animSpeed = legs_speed;
+		if (legs_first >= 0.0f)
+		{
+			anim_current = legs_first;
+		}
+		else if (legs_other && !body_on_anim_now)
+		{
+			anim_current = static_cast<float>(legs_start);
+		}
 		*legs_anim = anim;
 
 		if (body_on_anim_now && !anim_restart && !body_match_tors_frame)
@@ -8871,7 +8936,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
 		// started on its first frame, so when walk and run swapped every few frames (holding walk on a controller)
 		// the legs restarted over and over and stood frozen while the character moved: C-3PO from the character menu.
 		else if (!anim_restart && !body_match_tors_frame && body_animating && anim_foot_move && cur_anim.loopFrames != -1
-			&& body_anim != anim && (PM_WalkingAnim(body_anim) || PM_RunningAnim(body_anim))
+			&& (body_anim != anim || body_start != legs_start) && (PM_WalkingAnim(body_anim) || PM_RunningAnim(body_anim))
 			&& body_end - body_start > 1 && anim_end - anim_start > 1)
 		{
 			float cycle = (body_current - static_cast<float>(body_start)) / static_cast<float>(body_end - body_start);

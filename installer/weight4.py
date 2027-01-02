@@ -85,6 +85,7 @@ def install():
     if film: put(c, FILM); s['film'] = size(FILM)
     save(s); shutil.copy2(new, J(GD, DLL + '.new')); put(J(GD, DLL + '.new'), DLL); s['dll'] = size(DLL); save(s); say('weight mode 4 is in the game' + (' and in the Film Duels' if film else ''))
 def undo():
+    if os.path.isfile(J(JBK, DLL)): raise Stop('"4 Jumps and belt.bat" came later: start "Undo jumps and belt.bat" first')
     closed(); s = load()
     if not s.get('on'): raise Stop('weight mode 4 is not installed from here')
     for rel, k in ((DLL, 'dll'), (PACK, 'pack')):                                   # something installed later must not be thrown away
@@ -160,15 +161,44 @@ def straight():
     for src, rel, k in todo: swap(src, rel); s[k] = size(rel); save(s)
     say('the straight legs are in the game' + (' and in the Film Duels' if film else ''))
 def straight_undo():
+    if os.path.isfile(J(JBK, DLL)): raise Stop('"4 Jumps and belt.bat" came after the straight legs: start "Undo jumps and belt.bat" first')
     closed(); s = load(); have = [(r, k) for r, k in OURS if os.path.isfile(J(SBK, r))]
     if not have: raise Stop('there is nothing in ' + SBK)
     for rel, k in have:
         if size(rel) not in (None, s.get(k)): raise Stop('%s was changed again after the straight legs. Undo that one first' % rel)
     for rel, k in have: put(J(SBK, rel), rel); s[k] = size(rel); save(s); say('back: ' + rel)
     say('the legs are as before')
+# ---- jumps, walk without the saber, saber on the belt (4 Jumps and belt.bat): only the game file, and a small pack with Maul's belt
+JBK, BELT = J(GD, 'backup-before-jumps'), J('MD', 'z_zz_zz_zz_zz_maul_belt.pk3')
+def jump_check():
+    if size(DLL) is None: raise Stop('%s was not found in %s' % (DLL, GD))
+    if not os.path.isfile(SRC): raise Stop('src_build18.zip is not in the folder above this one')
+    s, n = load(), size(DLL)
+    if not s.get('on'): raise Stop('weight mode 4 is not installed from here. Start "1 Install weight mode 4.bat", it has all of this in it')
+    if n != s.get('dll'): raise Stop('StudioCore.dll is not the one of weight mode 4 (%d instead of %s bytes), something newer could get lost. Tell Claude: jumps, other StudioCore %d' % (n, s.get('dll'), n))
+    base = json.load(open(J(HERE, 'install', 'base.json')))
+    with zipfile.ZipFile(SRC) as z: have = {i.filename.replace('\\', '/'): i.CRC for i in z.infolist()}
+    for k, c in base.items():
+        if have.get(k) != c: raise Stop('src_build18.zip is not the one this was made for (%s is different). Tell Claude: jumps, other source' % k)
+    closed(); free = shutil.disk_usage(GD).free
+    if free < 2e8: raise Stop('not enough room on the drive of the game')
+    say('weight mode 4 is installed, the source is right')
+def jump():
+    closed(); new = J(HERE, 'out', DLL)
+    if not os.path.isfile(new) or os.path.getsize(new) < 5e6: raise Stop('out\\%s is missing' % DLL)
+    s = load(); d = J(JBK, DLL)
+    if not os.path.isfile(d): os.makedirs(JBK, exist_ok=True); shutil.copy2(J(GD, DLL), d + '.part'); os.replace(d + '.part', d); say('backup: backup-before-jumps\\' + DLL)
+    b = J(HERE, 'install', os.path.basename(BELT))
+    if os.path.isfile(b): shutil.copy2(b, J(GD, BELT + '.new')); put(J(GD, BELT + '.new'), BELT); say('new: ' + BELT)
+    shutil.copy2(new, J(GD, DLL + '.new')); put(J(GD, DLL + '.new'), DLL); s['dll'] = size(DLL); save(s); say('the jumps, the walk and the belt are in the game')
+def jump_undo():
+    closed(); s = load(); d = J(JBK, DLL)
+    if not os.path.isfile(d): raise Stop('there is no copy in ' + JBK)
+    if size(DLL) not in (None, s.get('dll')): raise Stop('StudioCore.dll was changed again after this. Undo that one first')
+    shutil.copy2(d, J(GD, DLL + '.new')); put(J(GD, DLL + '.new'), DLL); s['dll'] = size(DLL); save(s); gone(BELT); os.remove(d); say('as before')
 if __name__ == '__main__':
     code = 0; mode = sys.argv[1] if len(sys.argv) > 1 else 'check'
-    try: {'check': check, 'source': source, 'install': install, 'undo': undo, 'legs_check': legs_check, 'legs': legs, 'legs_undo': legs_undo, 'straight_check': straight_check, 'straight': straight, 'straight_undo': straight_undo}[mode]()
+    try: {'check': check, 'source': source, 'install': install, 'undo': undo, 'legs_check': legs_check, 'legs': legs, 'legs_undo': legs_undo, 'straight_check': straight_check, 'straight': straight, 'straight_undo': straight_undo, 'jump_check': jump_check, 'jump': jump, 'jump_undo': jump_undo}[mode]()
     except (Stop, clipsw.Bad) as e: say(); say('STOPPED: %s' % e); code = 1
     except OSError as e: say(); say('STOPPED: %s%s' % (e, '. The drive is full' if e.errno == 28 or getattr(e, 'winerror', 0) == 112 else '')); code = 1
     except MemoryError: say(); say('STOPPED: not enough memory. Close other programs and start this again'); code = 1

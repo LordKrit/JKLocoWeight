@@ -42,6 +42,26 @@ NEW LEGS (1 January, 05:06: "check where the feet is to know what he has to move
   takes the one that gets him into a good stand. He no longer steps across his own leg, lifts the leg he stands on or
   turns a knee away from its foot. Out of a strike, a walk or run goes on from the foot that is in front.
 
+JUMPS, THE WALK WITHOUT THE SABER, THE BELT (1 January, 20:51: "jump needs to be fixed", "foot direction", "no holster", "lightsaber holsters")
+  Start      4 Jumps and belt.bat       (only the game file is built again, 5 to 15 minutes, close the game first)
+  Go back    Undo jumps and belt.bat
+  In the air no leg hangs any more. One is drawn up, the other half bent, toes down, and just over the floor the leading leg
+  reaches for it. Every character has the legs of his own Battlefront 2 hero: Maul wide and high, Vader lets both trail and
+  comes down on the heel, Obi-Wan stays compact. Also in jumps to the side and back, in falls and in noclip. Flips, strikes
+  and wall moves keep their own legs.
+  Landings: the knees give as deep and as fast as that hero's do. Maul quick, Anakin, Luke and Dooku deep, Vader little but
+  slow, Grievous deepest.
+  Walking with the saber off or away: the clip only had steps for 27 to 34 units a second, he goes 108 to 126. He slid,
+  and weight mode slowed him to half. His legs now take the long walk of the same character (heel first, feet and knees
+  straight ahead), the arms keep swinging free and in step.
+  Saber off = on the belt. It used to stay in the hand, and in a stance with folded hands a long hilt went through his body.
+  Switch it on or strike and it is back in the hand. Long hilts hang beside the leg for everybody, not only for the Mauls on
+  the game's list. A saber without a place in its .sab file hangs on the belt too, it was not drawn at all.
+  Maul's belt is no longer white (my mistake of 29 December: a small pack, MD\z_zz_zz_zz_zz_maul_belt.pk3).
+  CONSOLE  md_saberBelt 0 the hilt stays in the hand as before, 1 you (now), 2 everybody      md_weightAir 0 the old legs in a jump
+           md_weightOff "walk" the old walk
+  How the numbers were found: read out of your own Battlefront 2 folder. Only measurements are in here, none of its files.
+
 STRAIGHT LEGS (1 January, 13:16: "the foot and knee seems bent, same with jump", "Grievous' legs inward when he stops, same with droid")
   Start      3 Straight legs.bat        (game file and clips, 10 to 20 minutes, close the game first, 1.3 GB of room on D:)
   Go back    Undo straight legs.bat

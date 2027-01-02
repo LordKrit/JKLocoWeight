@@ -18,6 +18,8 @@ This is version 4, from LordKrit's own Movie Duels Build 18 (1 January 2027).
 | **High jumps** | take-off with the whole body, one knee up, he reaches for the floor by the time that is left. Light, middle and deep landing by the depth of the fall, also out of the game's own somersaults |
 | **Rolls** | the roll forward is a captured one and carries his speed; with the key held he runs out of it. Off a very deep fall with speed he rolls by himself |
 | **Guns** | the legs are ours, arms and aim stay the game's |
+| **In the air** | no leg hangs: one drawn up, the other half bent, and it reaches for the floor just before the landing, each character his own way |
+| **Saber off** | the hilt goes to the belt and is back in the hand the moment it is switched on |
 | **Lean** | by acceleration, and the knees take a landing |
 
 Own moves: Obi-Wan, Anakin, Yoda, Sidious (two), Vader (a fast walk, never a run), Mace, Maul, Plagueis, Dooku, Qui-Gon, Luke, Ben Kenobi, Starkiller, Ahsoka, Cal, Kylo Ren, Rey, Grievous (two and four arms), battle droid, super battle droid, one set for everybody with a gun and one for every other Jedi or civilian. Movie Duels' own runs, walks and sprints keep playing; the clips lead into them and out of them. Attack, block and Force come first at any moment.
@@ -26,7 +28,7 @@ Own moves: Obi-Wan, Anakin, Yoda, Sidious (two), Vader (a fast walk, never a run
 
 | Folder | What |
 | --- | --- |
-| [source/](source/) | **The files as they are in LordKrit's build**, whole. New: `md_loco.cpp/.h` (momentum, clips, strikes, jumps), `md_feet.cpp/.h` (feet, steps, lean). `md_modern.cpp/.h` holds `md_weight` itself. `bg_pmove.c`, `bg_panimate.c`, `cg_players.c` and `CMakeLists.txt` have the hooks |
+| [source/](source/) | **The files as they are in LordKrit's build**, whole. New: `md_loco.cpp/.h` (momentum, clips, strikes, jumps), `md_feet.cpp/.h` (feet, steps, lean), `md_air.h` (legs in the air by character), `md_belt.cpp` (hilt on the belt). `md_modern.cpp/.h` holds `md_weight` itself. `bg_pmove.c`, `bg_panimate.c`, `cg_players.c`, `g_main.c`, `wp_saber.c` and `CMakeLists.txt` have the hooks |
 | [patches/](patches/) | The same hooks alone, for a tree of your own |
 | [installer/](installer/) | The clips (`install/frames_weight.bin`, `install/md_loco.bin`) and the programs that put them into the skeletons |
 | [tools/clips/](tools/clips/) | Everything that makes the clips from the captures: `build.sh` |
@@ -76,6 +78,8 @@ Skeletons of their own and the ones of the Film Duels hold the clips at another 
 | `md_weightLean 1` | how much he leans |
 | `md_weightStep 1` | how far he steps into a strike or back from one |
 | `md_weightPace 1` | steps fit the speed: 1 walks, side and back steps, 2 runs as well |
+| `md_weightAir 1` | legs in the air and landings of each character, 0 as the game has them |
+| `md_saberBelt 1` | saber off = on the belt: 0 never, 1 the player, 2 everybody |
 | `md_weightRuns 0` | 1 plays the captured runs instead of the game's |
 | `md_weightOff ""` | moves given back to the game: `start stop pivot side back turn jump high roll crouch walk swing defense hop land` |
 | `md_weightDebug 0` | 1 prints every move |
@@ -137,3 +141,19 @@ Measure: the hero animations of Star Wars Battlefront II (2017), read out of a S
 - One move into the next (`md_feet.cpp`): what was added to feet and hips in the last picture stays and runs out, a foot on its way keeps its speed (after D. Bollo, *High Performance Animation in Gears of War 4*, SIGGRAPH 2017), a foot leaves the floor slowly, no leg swings faster than 420 units a second. Worst jump of a foot in one picture, seven characters: 8.0-15.2 units before, 4.5-9.9 now. `tests/feet_jumps.py`.
 - `MD_Loco_Lag`: where he goes faster than the clip can step, the next foot lands further ahead.
 - `cg_players.c`: the game's turn in place waits until a clip of ours has faded out (`MD_Loco_Fades`).
+
+### Fourth pass: jumps, the walk without the saber, the belt
+Measure: the player jumps, landings and walks of each hero in Star Wars Battlefront II (2017), the real clips with their own timing this time. Only the numbers are here, none of the clips.
+
+| | DICE | the game before |
+|---|---|---|
+| knees in the air | one leg 100-130 degrees, the other half bent, toes down | both hang |
+| just over the floor | the leading leg reaches, its foot nearly flat | feet hang by the toes |
+| knees give at the landing | Maul 10 cm in .10 s, Luke 14 / .07, Anakin 14 / .13, Dooku 14 / .10, Vader 6 / .23, Yoda 8 / .20, Rey 9 / .23, Grievous 30 / .43 | one dip for all |
+| walk: feet from the way / knee from the foot / toes up at the heel strike | 0-18 / within 10 / 30-37 degrees | saber on: the same. Saber off: steps for 27-34 units a second at a pace of 126 |
+
+- `md_air.h`, `md_feet.cpp`: two leg poses per hero (high, and low over the floor), blended by the distance to the floor and the speed. Plain jumps, falls and noclip only: flips, strikes and wall moves keep their legs.
+- `MD_Loco_LegsAs` (`md_loco.cpp`, used in `PM_SetAnimFinal`): with the saber off and a pace above 1.25 times the steps of `BOTH_WALK1` the legs take `BOTH_WALK2` of the same character, the arms go on in step.
+- `md_belt.cpp`: with the saber off the game kept the hilt in the hand, in some stances inside the body. `wp_saber.c`: every long staff hangs beside the leg, and a saber without a holster place in its .sab gets one.
+- Hooks alone: `patches/jumps_and_belt.patch`, on top of `source/` of the pass before. `tools/clips/walks.cpp` measures the steps of the game's own walks, `tests/weight_belt.cfg` plays belt and jump.
+- The installer also puts a small pack with Maul's belt texture into LordKrit's game; it is made from Movie Duels' skins and not here.

@@ -94,6 +94,8 @@ set(SPGameGameFiles
 	"${SPDir}/game/md_loco.h"
 	"${SPDir}/game/md_catch.cpp"
 	"${SPDir}/game/md_catch.h"
+	"${SPDir}/game/md_air.h"
+	"${SPDir}/game/md_belt.cpp"
 	"${SPDir}/game/md_feet.cpp"
 	"${SPDir}/game/md_feet.h"
 	"${SharedDir}/game/g_ragphys.c"

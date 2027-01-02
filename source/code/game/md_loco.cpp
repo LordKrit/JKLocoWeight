@@ -94,6 +94,7 @@ namespace
 		int lunge_at = 0, move = -1, blocked = 0; float lunge_t = 0, lunge_len = 0, lunge_x = 0, lunge_y = 0;
 		bool air = false; int jump = -1;
 		// what the last look at the character said
+		float wish = 0; int wish_at = 0, legs_for = -1, legs_as = -1;       // how fast he wants to go; a walk, and the one his legs take in its place
 		int set_model = -2, set_anims = -2; bool set_armed = false; int set_weapon = -1; const char* set_type = nullptr; const Set* found = nullptr;
 	};
 	Loco st_[MAX_GENTITIES];
@@ -460,7 +461,9 @@ namespace
 		const playerState_t& ps = e->client->ps;
 		const int set = e->client->clientInfo.animFileIndex, anim = part ? ps.torsoAnim : ps.legsAnim;
 		if (!ValidAnimFileIndex(set) || anim < 0 || anim >= MAX_ANIMATIONS) return;
-		const animation_t& a = level.knownAnimFileSets[set].animations[anim];
+		float phase = 0; int as = anim;                                  // the walk his legs take in place of this one
+		if (Kind(anim) & A_WALK && (!part || ps.legsAnim == anim)) { const State was = s.state; s.state = NONE; as = MD_Loco_LegsAs(e, anim, &phase); s.state = was; }
+		const animation_t &own = level.knownAnimFileSets[set].animations[anim], &walk = level.knownAnimFileSets[set].animations[as], &a = part ? own : walk;
 		if (a.numFrames <= 0 || !a.frameLerp) return;
 		CGhoul2Info* g = &e->ghoul2[e->playerModel];
 		const int now = Now(), timer = part ? ps.torsoAnimTimer : ps.legsAnimTimer;
@@ -477,7 +480,11 @@ namespace
 			// Ghoul2 stops fading in the moment an animation that plays once reaches its last frame: it must not get there before the fade is over
 			const float need = blend / 50.0f * speed + 1.5f; if (speed > 0 && blend > 0 && to - 1 - at < need) { at = to - 1 - need; if (at < from) { at = static_cast<float>(from); speed *= ((to - 1 - from - .5f) / need > .02f ? (to - 1 - from - .5f) / need : .02f); } }
 		}
-		else if (instep && (!part || ps.torsoAnim == ps.legsAnim || Kind(anim) & A_GAIT)) { const int k = InStep(s, a); if (k >= 0) at = static_cast<float>(from + k); if (k >= 0 && !part && c_debug->integer) gi.Printf("weight %d %d: into %s at %d\n", now, e->s.number, animTable[anim].name, k); }
+		else if (instep && (!part || ps.torsoAnim == ps.legsAnim || Kind(anim) & A_GAIT)) {
+			int k = InStep(s, as == anim ? a : walk);
+			if (as != anim && walk.frameLerp) { speed = MD_Loco_Pace(e, as, 50.0f / abs(walk.frameLerp)) * (part ? a.numFrames / static_cast<float>(walk.numFrames) : 1.0f); if (k >= 0 && part) { float q = k / static_cast<float>(walk.numFrames) - phase; q -= floorf(q); k = static_cast<int>(q * (a.numFrames - 1)); } }
+			if (k >= 0) at = static_cast<float>(from + k); if (k >= 0 && !part && c_debug->integer) gi.Printf("weight %d %d: into %s at %d\n", now, e->s.number, animTable[as].name, k);
+		}
 		const int flags = (a.loopFrames != -1 ? BONE_ANIM_OVERRIDE_LOOP : BONE_ANIM_OVERRIDE_FREEZE) | (blend > 0 ? BONE_ANIM_BLEND : 0);
 		gi.G2API_SetAnimIndex(g, G_AnimGLAOffset(set, a.glaIndex) + CS_GlaOffset(e));
 		gi.G2API_SetBoneAnimIndex(g, part ? e->lowerLumbarBone : e->rootBone, from, to, flags, speed, now, at, blend);
@@ -667,6 +674,12 @@ namespace
 	bool ours_ = false;                                                  // this step of Pmove
 }
 
+const char* MD_Loco_Nature(gentity_t* e)
+{
+	if (!e || !e->client || !e->ghoul2.size() || e->playerModel < 0 || e->playerModel >= e->ghoul2.size()) return nullptr;
+	return Nature(e);
+}
+
 bool MD_Loco_Arrives(gentity_t* e, MD_Arrival* a)
 {
 	Loco* p = Of(e); if (!p || p->who != e || !e->client) return false;
@@ -749,6 +762,7 @@ void MD_Loco_Move(const float* wishdir, float wish)
 	gentity_t* e = pm->gent; Loco& s = *Of(e); playerState_t& ps = *pm->ps;
 	const Set* set = FindSet(e, s);
 	if (!set) return;
+	s.wish = wish; s.wish_at = level.time;
 	const float dt = pml.frametime, sc = Scale(e), amount = MD_WeightAmount();
 	const float heavy = set->heavy * (.5f + .5f * amount);
 	float vx = ps.velocity[0], vy = ps.velocity[1]; const float v = sqrtf(vx * vx + vy * vy);
@@ -760,7 +774,9 @@ void MD_Loco_Move(const float* wishdir, float wish)
 	}
 	if (moves && !Off("walk") && !strstr(animTable[ps.legsAnim].name, "RUN") && !strstr(animTable[ps.legsAnim].name, "SPRINT") && !strstr(animTable[ps.legsAnim].name, "LAND") && Kind(ps.legsAnim) & A_GAIT)
 	{// no walk is faster than its steps
-		const float own = Natural(e, ps.legsAnim) * sc; if (own > 15 && wish > own * 1.5f) wish = own * 1.5f;
+		float phase; const State was = s.state; s.state = NONE; const int as = MD_Loco_LegsAs(e, ps.legsAnim, &phase); s.state = was; float own = Natural(e, as) * sc;
+		if (as != ps.legsAnim && was == S_START && s.clip >= 0) { const float first = SpeedAt(set->c[s.clip], s.f) * sc, before = Natural(e, ps.legsAnim) * sc; own = first > own ? own : first > before ? first : before; }   // his first steps: as fast as those go
+		if (own > 15 && wish > own * 1.5f) wish = own * 1.5f;
 	}
 	if (moves && s.brake_at && Now() >= s.brake_at && Now() - s.brake_at < s.brake_t) wish *= .4f;
 	float wx = wishdir[0], wy = wishdir[1]; { const float l = sqrtf(wx * wx + wy * wy); if (l > .01f) { wx /= l; wy /= l; } else wish = 0; }
@@ -1346,6 +1362,36 @@ float MD_Loco_FirstStep(gentity_t* e, const int from, const int anim)
 	const int k = InStep(s, a);
 	if (k >= 0 && c_debug->integer) gi.Printf("weight %d %d: %s goes on from his feet at %d of %d\n", Now(), e->s.number, animTable[anim].name, k, a.numFrames);
 	return static_cast<float>(k);
+}
+
+int MD_Loco_LegsAs(gentity_t* e, const int anim, float* phase)
+{
+	*phase = 0; Cvars(); Load();
+	if (!Able(e) || !c_pace->integer || !c_moves->integer || anim < 0 || anim >= MAX_ANIMATIONS || Off("walk")) return anim;
+	const char* n = animTable[anim].name; if (!n || strncmp(n, "BOTH_WALK1", 10) || n[10] && n[10] != '_' || !(Kind(anim) & A_WALK)) return anim;
+	if (e->client->ps.groundEntityNum == ENTITYNUM_NONE || e->client->ps.pm_flags & PMF_DUCKED) return anim;
+	Loco& s = *Of(e); if (!s.found || s.state != NONE && s.state != S_RUN) return anim;
+	static std::vector<int> as;                                            // BOTH_WALK1_MAUL -> BOTH_WALK2_MAUL
+	if (as.empty()) as.assign(MAX_ANIMATIONS, -2);
+	if (as[anim] == -2)
+	{
+		as[anim] = -1; const std::string w = std::string("BOTH_WALK2") + (n + 10);
+		for (int i = 0; i < MAX_ANIMATIONS; i++) if (animTable[i].name && w == animTable[i].name) as[anim] = i;
+	}
+	if (!ValidAnimFileIndex(e->client->clientInfo.animFileIndex)) return anim;
+	const animation_t* an = level.knownAnimFileSets[e->client->clientInfo.animFileIndex].animations;
+	int to = as[anim]; const Gait* g = to >= 0 && an[to].numFrames > 2 ? GaitOf(e, to) : nullptr;
+	if (!g || an[to].firstFrame == an[anim].firstFrame) { to = BOTH_WALK2; g = an[to].numFrames > 2 ? GaitOf(e, to) : nullptr; }
+	const Gait* g0 = GaitOf(e, anim); if (!g || !g0 || an[to].firstFrame == an[anim].firstFrame || an[to].glaIndex != an[anim].glaIndex) return anim;
+	const float* u = e->client->ps.velocity; float v = sqrtf(u[0] * u[0] + u[1] * u[1]); if (level.time - s.wish_at < 100 && s.wish > v) v = s.wish;
+	const float own = Natural(e, anim) * Scale(e), other = Natural(e, to) * Scale(e); if (own < 5 || other < 5 || v < 5) return anim;
+	const float off = fabsf(logf(v / own)), off2 = fabsf(logf(v / other)); const bool now = s.legs_for == anim && s.legs_as == to;
+	if (v < own * (now ? 1.05f : 1.25f) || off2 > off + (now ? .1f : -.1f)) { s.legs_for = -1; return anim; }
+	if (!now && c_debug->integer) gi.Printf("weight %d: %s at %.0f units a second has steps for %.0f, the legs take %s (%.0f)\n", e->s.number, n, v, own, animTable[to].name, other);
+	s.legs_for = anim; s.legs_as = to;
+	auto ahead = [&](const Gait* q, const int frames) { const short* f = &gaitfeet[q->at]; int b = 0; for (int i = 0; i < frames && i < q->n; i++) if (f[i * 6 + 1] < f[b * 6 + 1]) b = i; return b / static_cast<float>(frames); };   // when his left foot is furthest in front
+	*phase = ahead(g, an[to].numFrames) - ahead(g0, an[anim].numFrames);
+	return to;
 }
 
 float MD_Loco_Pace(gentity_t* e, const int anim, const float speed)

@@ -27,6 +27,9 @@ void MD_Loco_Update(gentity_s* ent);                                    // after
 // animation (bg_panimate.c, PM_SetAnimFinal).  part: 0 legs, 1 upper body.  true: the clip of the weight mode stays on that part
 bool MD_Loco_Keeps(gentity_s* ent, int part, int anim);
 float MD_Loco_FirstStep(gentity_s* ent, int from, int anim);              // the frame of a walk or run that goes on from where his feet are. -1: it begins at its start
+// A walk whose steps are far too small for how fast he goes (every walk with the saber away: 27 units a second, he goes 64): his legs take the
+// longer one of the same character, the arms keep theirs.  Returns that animation, or anim; *phase: how far round its steps are ahead of the other's
+int MD_Loco_LegsAs(gentity_s* ent, int anim, float* phase);
 float MD_Loco_Pace(gentity_s* ent, int anim, float speed);              // a walk plays as fast as its steps go over the ground
 // drawing (cg_players.c)
 bool MD_Loco_BodyYaw(centity_s* cent, float* yaw);                      // turns round: the whole body stands at this yaw, nothing may bend it
@@ -49,4 +52,5 @@ struct MD_Arrival
 	float left = 0;                                                      // on == false: what Ghoul2 still shows of the clip (1 .. 0)
 };
 bool MD_Loco_Arrives(gentity_s* ent, MD_Arrival* a);
+const char* MD_Loco_Nature(gentity_s* ent);                              // whose way of moving he has ("obi", "maul" ...), nullptr: none
 void MD_Loco_AddStep(gentity_s* ent, int foot);                         // md_feet.cpp: a foot came down
