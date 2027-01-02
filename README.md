@@ -18,8 +18,9 @@ This is version 4, from LordKrit's own Movie Duels Build 18 (1 January 2027).
 | **High jumps** | take-off with the whole body, one knee up, he reaches for the floor by the time that is left. Light, middle and deep landing by the depth of the fall, also out of the game's own somersaults |
 | **Rolls** | the roll forward is a captured one and carries his speed; with the key held he runs out of it. Off a very deep fall with speed he rolls by himself |
 | **Guns** | the legs are ours, arms and aim stay the game's |
-| **In the air** | no leg hangs: one drawn up, the other half bent, and it reaches for the floor just before the landing, each character his own way |
-| **Saber off** | the hilt goes to the belt and is back in the hand the moment it is switched on |
+| **Walks, jumps** | Dennis's own animations, untouched (`md_weightDennis 1`). A walk ends in itself: slower to the next moment the feet pass each other, then the stance |
+| **Grievous** | with gait keys of your own (`md_griev.h`): legs, hips and lean by the phase of his step, as fast as he goes, no foot slides |
+| **Saber off** | the hilt goes to the belt, fixed to him and beside the body, and is back in the hand the moment it is switched on |
 | **Lean** | by acceleration, and the knees take a landing |
 
 Own moves: Obi-Wan, Anakin, Yoda, Sidious (two), Vader (a fast walk, never a run), Mace, Maul, Plagueis, Dooku, Qui-Gon, Luke, Ben Kenobi, Starkiller, Ahsoka, Cal, Kylo Ren, Rey, Grievous (two and four arms), battle droid, super battle droid, one set for everybody with a gun and one for every other Jedi or civilian. Movie Duels' own runs, walks and sprints keep playing; the clips lead into them and out of them. Attack, block and Force come first at any moment.
@@ -28,7 +29,7 @@ Own moves: Obi-Wan, Anakin, Yoda, Sidious (two), Vader (a fast walk, never a run
 
 | Folder | What |
 | --- | --- |
-| [source/](source/) | **The files as they are in LordKrit's build**, whole. New: `md_loco.cpp/.h` (momentum, clips, strikes, jumps), `md_feet.cpp/.h` (feet, steps, lean), `md_air.h` (legs in the air by character), `md_belt.cpp` (hilt on the belt). `md_modern.cpp/.h` holds `md_weight` itself. `bg_pmove.c`, `bg_panimate.c`, `cg_players.c`, `g_main.c`, `wp_saber.c` and `CMakeLists.txt` have the hooks |
+| [source/](source/) | **The files as they are in LordKrit's build**, whole. New: `md_loco.cpp/.h` (momentum, clips, strikes, jumps), `md_feet.cpp/.h` (feet, steps, lean), `md_air.h` (legs in the air by character, only with `md_weightDennis 0`), `md_griev.h` (form for Grievous's gait keys, empty here), `md_belt.cpp` (hilt on the belt). `md_modern.cpp/.h` holds `md_weight` itself. `bg_pmove.c`, `bg_panimate.c`, `cg_players.c`, `g_main.c`, `wp_saber.c` and `CMakeLists.txt` have the hooks |
 | [patches/](patches/) | The same hooks alone, for a tree of your own |
 | [installer/](installer/) | The clips (`install/frames_weight.bin`, `install/md_loco.bin`) and the programs that put them into the skeletons |
 | [tools/clips/](tools/clips/) | Everything that makes the clips from the captures: `build.sh` |
@@ -78,7 +79,10 @@ Skeletons of their own and the ones of the Film Duels hold the clips at another 
 | `md_weightLean 1` | how much he leans |
 | `md_weightStep 1` | how far he steps into a strike or back from one |
 | `md_weightPace 1` | steps fit the speed: 1 walks, side and back steps, 2 runs as well |
-| `md_weightAir 1` | legs in the air and landings of each character, 0 as the game has them |
+| `md_weightDennis 1` | walks, jumps and landings are the mod's animations as they are; 0 the legs and landings of the fourth pass |
+| `md_weightAir 1` | with `md_weightDennis 0`: legs in the air and landings of each character |
+| `md_weightGrievous 1` | his gaits by `md_griev.h` |
+| `md_holsterSwing 0` | 1: a holstered saber swings as the renderer has it (`r_holsterPhysics`) |
 | `md_saberBelt 1` | saber off = on the belt: 0 never, 1 the player, 2 everybody |
 | `md_weightRuns 0` | 1 plays the captured runs instead of the game's |
 | `md_weightOff ""` | moves given back to the game: `start stop pivot side back turn jump high roll crouch walk swing defense hop land` |
@@ -153,7 +157,15 @@ Measure: the player jumps, landings and walks of each hero in Star Wars Battlefr
 | walk: feet from the way / knee from the foot / toes up at the heel strike | 0-18 / within 10 / 30-37 degrees | saber on: the same. Saber off: steps for 27-34 units a second at a pace of 126 |
 
 - `md_air.h`, `md_feet.cpp`: two leg poses per hero (high, and low over the floor), blended by the distance to the floor and the speed. Plain jumps, falls and noclip only: flips, strikes and wall moves keep their legs.
-- `MD_Loco_LegsAs` (`md_loco.cpp`, used in `PM_SetAnimFinal`): with the saber off and a pace above 1.25 times the steps of `BOTH_WALK1` the legs take `BOTH_WALK2` of the same character, the arms go on in step.
+- (The longer legs for the walk without the saber, `MD_Loco_LegsAs`, are gone again with the fifth pass.)
 - `md_belt.cpp`: with the saber off the game kept the hilt in the hand, in some stances inside the body. `wp_saber.c`: every long staff hangs beside the leg, and a saber without a holster place in its .sab gets one.
 - Hooks alone: `patches/jumps_and_belt.patch`, on top of `source/` of the pass before. `tools/clips/walks.cpp` measures the steps of the game's own walks, `tests/weight_belt.cfg` plays belt and jump.
 - The installer also puts a small pack with Maul's belt texture into LordKrit's game; it is made from Movie Duels' skins and not here.
+
+### Fifth pass: the mod's own walks and jumps, Grievous, hilts (2 January 2027)
+- `md_weightDennis`: no clip, no pace and no foot correction on walks (forward, back, to the side), jumps and landings. `S_WEND` in `md_loco.cpp` ends a walk in the walk that plays.
+- **Two hilts in the body after playing Grievous, a bug of the mod:** with four arms he has two more hilts that only `g_grievous.c` knows, by the tag they hang on. After a change of the player's model they stayed, and the same number is another tag on the new body. `Strays` in `md_belt.cpp` takes them off, out of saved games too. To see it without the fix: `playermodel md_grievous`, `saberattackcycle`, `playermodel md_maul`.
+- **Holstered saber:** the renderers swing and push whatever hangs on a hip or back tag. `G_HolsterFixed` (`wp_saber.c`) hangs the hilt on the bone instead, and `MD_Belt_Clear` reads the meshes of man and hilt once and moves it outward until it lies on him.
+- **Grievous:** `md_griev.h` has the form of the keys but no keys. Those in LordKrit's build were sampled from a game he owns and are not published.
+- Strikes out of a stop: the feet went up to 16 units in one picture because the offset was measured against an animation that had just changed. It is measured from where the foot was seen last now. Worst in the same test: 6.8.
+- Hooks alone: `patches/walks_and_hilts.patch`, on top of `jumps_and_belt.patch`.

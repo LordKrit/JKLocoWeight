@@ -523,6 +523,50 @@ stringID_table_t SaberStyleTable[] =
 // Extra offset of a saber holstered on a hip, at the side or (a gun has that hip) the front (WP_SaberHolsterAvoidGuns)
 static vec3_t saberHolsterHipExtra = { 0.0f, 0.0f, 0.0f };
 
+// 2 Jan 2027 (Movie Duels weight mode): a hilt on the belt is fixed to the man.  It hung on a tag of his model, and what hangs on
+// those swings behind him and is pushed about by his legs (r_holsterPhysics of the renderers); the same place, taken from the
+// bone that carries it, stands still.  md_holsterSwing 1: it swings as before.  m: the turn and the offset of the hilt on the tag
+extern void MD_Belt_Clear(gentity_t* ent, int hilt, const char* bone, mdxaBone_t* r);
+static qboolean G_HolsterFixed(gentity_t* ent, const int hilt, const int bolt_num, const mdxaBone_t& m)
+{
+	static cvar_t* swing = nullptr;
+	if (!swing) swing = gi.cvar("md_holsterSwing", "0", CVAR_ARCHIVE);
+	if (swing->integer) return qfalse;
+	const int pelvis = gi.G2API_AddBolt(&ent->ghoul2[ent->playerModel], "pelvis"), chest = gi.G2API_AddBolt(&ent->ghoul2[ent->playerModel], "thoracic");
+	if (pelvis < 0 || chest < 0) return qfalse;
+	// the place as it is when he stands: the tag goes a little with the leg (a second body nobody sees)
+	CGhoul2Info_v body; gi.G2API_CopyGhoul2Instance(ent->ghoul2, body, ent->playerModel);
+	int at = -1; for (int i = 0; i < body.size() && at < 0; i++) if (body[i].mModelindex != -1) at = i;
+	if (at < 0) return qfalse;
+	body[at].mBlist.clear();
+	const int set = ent->client->clientInfo.animFileIndex;
+	if (ValidAnimFileIndex(set) && level.knownAnimFileSets[set].animations[BOTH_STAND1].numFrames > 0)
+	{
+		const animation_t& stand = level.knownAnimFileSets[set].animations[BOTH_STAND1]; const float f = stand.firstFrame;
+		gi.G2API_SetAnimIndex(&body[at], G_AnimGLAOffset(set, stand.glaIndex) + CS_GlaOffset(ent));
+		gi.G2API_SetBoneAnim(&body[at], "model_root", stand.firstFrame, stand.firstFrame + 1, BONE_ANIM_OVERRIDE_FREEZE, 1.0f, level.time, f, 0);
+	}
+	mdxaBone_t t, a, b; const vec3_t none = { 0, 0, 0 }; vec3_t one = { 1, 1, 1 };
+	const bool ok = gi.G2API_GetBoltMatrix(body, at, bolt_num, &t, none, none, level.time, nullptr, one)
+		&& gi.G2API_GetBoltMatrix(body, at, pelvis, &a, none, none, level.time, nullptr, one)
+		&& gi.G2API_GetBoltMatrix(body, at, chest, &b, none, none, level.time, nullptr, one);
+	gi.G2API_CleanGhoul2Models(body);
+	if (!ok) return qfalse;
+	const auto far_off = [&t](const mdxaBone_t& q) { float d = 0; for (int i = 0; i < 3; i++) d += (t.matrix[i][3] - q.matrix[i][3]) * (t.matrix[i][3] - q.matrix[i][3]); return d; };
+	const bool low = far_off(a) <= far_off(b); const mdxaBone_t& on = low ? a : b;
+	mdxaBone_t r{};                                                      // on^-1 * t * m
+	for (int i = 0; i < 3; i++) for (int j = 0; j < 4; j++)
+	{
+		float tm[3]; for (int k = 0; k < 3; k++) tm[k] = t.matrix[k][0] * m.matrix[0][j] + t.matrix[k][1] * m.matrix[1][j] + t.matrix[k][2] * m.matrix[2][j] + (j == 3 ? t.matrix[k][3] - on.matrix[k][3] : 0);
+		r.matrix[i][j] = on.matrix[0][i] * tm[0] + on.matrix[1][i] * tm[1] + on.matrix[2][i] * tm[2];
+	}
+	for (int i = 0; i < 3; i++) for (int j = 0; j < 4; j++) if (r.matrix[i][j] != r.matrix[i][j] || fabsf(r.matrix[i][j]) > 200) return qfalse;
+	MD_Belt_Clear(ent, hilt, low ? "pelvis" : "thoracic", &r);              // md_belt.cpp: beside him, not in him
+	gi.G2API_AttachG2Model(&ent->ghoul2[hilt], &ent->ghoul2[ent->playerModel], low ? pelvis : chest, ent->playerModel);
+	gi.G2API_SetBoneAnglesMatrix(&ent->ghoul2[hilt], "ModView internal default", r, BONE_ANGLES_PREMULT, nullptr, 0, 0);
+	return qtrue;
+}
+
 static void G_CreateG2HolsteredWeaponModel(gentity_t* ent, const char* ps_weapon_model, const int bolt_num,
 	const int weapon_num, vec3_t angles, vec3_t offset)
 {
@@ -616,6 +660,23 @@ static void G_CreateG2HolsteredWeaponModel(gentity_t* ent, const char* ps_weapon
 				bolt_matrix2.matrix[1][3] -= 1.0f;
 				gi.G2API_SetBoneAnglesMatrix(&ent->ghoul2[ent->holsterModel[weapon_num]], "ModView internal default",
 					bolt_matrix2, BONE_ANGLES_PREMULT, nullptr, 0, 0);
+			}
+			if (holsterorigin != -1)
+			{
+				G_HolsterFixed(ent, ent->holsterModel[weapon_num], bolt_num, bolt_matrix2);
+			}
+			else if (ent->client->ps.saber[0].type != SABER_DAGGER)
+			{// (the same turn as above)
+				const vec3_t g2_angles = { angles[PITCH], angles[ROLL], angles[YAW] };
+				vec3_t axis[3] = {};
+				AnglesToAxis(g2_angles, axis);
+				mdxaBone_t matrix{};
+				for (int i = 0; i < 3; i++)
+				{
+					for (int k = 0; k < 3; k++) matrix.matrix[i][k] = axis[k][i];
+					matrix.matrix[i][3] = saberHolsterHipExtra[i];
+				}
+				G_HolsterFixed(ent, ent->holsterModel[weapon_num], bolt_num, matrix);
 			}
 			// set up a bolt on the end so we can get where the sabre muzzle is - we can assume this is always bolt 0
 			gi.G2API_AddBolt(&ent->ghoul2[ent->holsterModel[weapon_num]], "*flash");

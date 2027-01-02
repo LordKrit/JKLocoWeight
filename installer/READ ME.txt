@@ -42,6 +42,25 @@ NEW LEGS (1 January, 05:06: "check where the feet is to know what he has to move
   takes the one that gets him into a good stand. He no longer steps across his own leg, lifts the leg he stands on or
   turns a knee away from its foot. Out of a strike, a walk or run goes on from the foot that is in front.
 
+WALKS, GRIEVOUS, THE HILTS (1 January, 22:35: "hilts in Maul's butt and foot", "laggy holstered saber", "use Dennis", "walk stop", "Grievous like BF2")
+  Start      5 Walks Grievous hilts.bat       (only the game file is built again, 5 to 15 minutes, close the game first)
+  Go back    Undo walks Grievous hilts.bat
+  The two hilts in Maul were Grievous's: with four arms he has two more, and they stayed when you took another character.
+  Now they are taken off, out of a saved game too.
+  The saber on the belt is fixed to him and no longer swings behind. It lies beside the leg and the skirt, not in them.
+  Walks (forward, back, to the side) and jumps with their landings are Dennis's own animations again, nothing is changed on
+  them. My long walk, the drawn-up legs in the air and my landings are off.
+  A walk ends in the walk he is in: a little slower to the next moment his feet pass each other, arms where they are, and
+  from there into his stance. The key again on the way, and the same walk goes on.
+  Grievous walks, runs, goes back and to the side as in Battlefront 2: long low steps, hunched, feet nearly in one line.
+  The steps follow his speed, so no foot slides. He slows down and sets his feet instead of stopping in one place.
+  Jumps, stances and strikes stay those of the mod.
+  His steps are 16 key poses for each gait, sampled from the Battlefront 2 clips on your PC. They are in your game only,
+  not on GitHub.
+  One more pass over everybody: when you strike out of a stop, the feet no longer jump in one picture.
+  CONSOLE  md_weightDennis 0 my legs in jumps and landings again   md_weightGrievous 0 his old walk and run
+           md_holsterSwing 1 the saber on the belt swings as before (your r_holsterPhysics still moves the guns)
+
 JUMPS, THE WALK WITHOUT THE SABER, THE BELT (1 January, 20:51: "jump needs to be fixed", "foot direction", "no holster", "lightsaber holsters")
   Start      4 Jumps and belt.bat       (only the game file is built again, 5 to 15 minutes, close the game first)
   Go back    Undo jumps and belt.bat

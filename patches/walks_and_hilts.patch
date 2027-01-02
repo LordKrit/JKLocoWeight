@@ -1,0 +1,232 @@
+diff --git a/shared/game/bg_panimate.c b/shared/game/bg_panimate.c
+index 2b4b4fc..da8e486 100644
+--- a/shared/game/bg_panimate.c
++++ b/shared/game/bg_panimate.c
+@@ -8325,7 +8325,6 @@ extern float BG_LedgeAnimSpeed(const gentity_t * gent, int anim);
+ 
+ extern bool MD_Loco_Keeps(gentity_t* ent, int part, int anim); // md_loco.cpp
+ extern float MD_Loco_Pace(gentity_t* ent, int anim, float speed);
+-extern int MD_Loco_LegsAs(gentity_t* ent, int anim, float* phase);
+ extern float MD_Loco_FirstStep(gentity_t* ent, int from, int anim);
+ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 	const int set_anim_parts, int anim, const int set_anim_flags,
+@@ -8568,14 +8567,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 		}
+ 	}
+ 
+-	// weight mode: a walk steps as fast as he goes; with the saber away his legs take the longer walk of the same character (md_loco.cpp)
+-	float legs_phase = 0.0f;
+-	const int legs_as = anim_foot_move && !anim_restart && animSpeed > 0.0f && blend_time >= 0 ? MD_Loco_LegsAs(gent, anim, &legs_phase) : anim;
+-	const bool legs_other = legs_as != anim;
+-	const int legs_start = legs_other ? animations[legs_as].firstFrame : anim_start;
+-	const int legs_end = legs_other ? animations[legs_as].firstFrame + animations[legs_as].numFrames : anim_end;
+-	float legs_speed = MD_Loco_Pace(gent, legs_as, legs_other ? 50.0f / fabsf(animations[legs_as].frameLerp) : animSpeed);
+-	animSpeed = legs_other ? legs_speed * cur_anim.numFrames / animations[legs_as].numFrames : legs_speed; // the arms swing with the legs
++	animSpeed = MD_Loco_Pace(gent, anim, animSpeed); // weight mode: a walk steps as fast as he goes (md_loco.cpp)
+ 
+ 	// GET VALUES FOR EXISTING BODY ANIMATION
+ 	//==========================================
+@@ -8592,8 +8584,8 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 		&body_current, &body_start, &body_end, &body_flags,
+ 		&body_speed,
+ 		nullptr);
+-	const bool body_on_anim_now = body_animating && body_anim == anim && body_start == legs_start && body_end ==
+-		legs_end;
++	const bool body_on_anim_now = body_animating && body_anim == anim && body_start == anim_start && body_end ==
++		anim_end;
+ 	bool body_match_tors_frame = false;
+ 
+ 	// GET VALUES FOR EXISTING TORSO ANIMATION
+@@ -8624,29 +8616,12 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 
+ 	// APPLY SYNC TO TORSO
+ 	//=====================
+-	float tors_at = -1.0f; // (legs_other) where the arms have to be for the step the legs are in
+-	if (legs_other && body_on_anim_now)
+-	{
+-		float q = (body_current - static_cast<float>(legs_start)) / static_cast<float>(legs_end - legs_start) - legs_phase;
+-		q -= floorf(q);
+-		tors_at = static_cast<float>(anim_start) + q * static_cast<float>(anim_end - anim_start - 1);
+-		if (tors_play)
+-		{
+-			float off = tors_on_anim_now ? fabsf(tors_current - tors_at) / static_cast<float>(anim_end - anim_start) : 1.0f;
+-			off = off > 0.5f ? 1.0f - off : off;
+-			if (off > 0.08f)
+-			{
+-				tors_match_body_frame = true;
+-				anim_current = tors_at;
+-			}
+-		}
+-	}
+-	else if (anim_sync && !legs_other && tors_play && !body_play && body_on_anim_now && (!tors_on_anim_now || tors_current != body_current))
++	if (anim_sync && tors_play && !body_play && body_on_anim_now && (!tors_on_anim_now || tors_current != body_current))
+ 	{
+ 		tors_match_body_frame = true;
+ 		anim_current = body_current;
+ 	}
+-	if (anim_sync && !legs_other && body_play && !tors_play && tors_on_anim_now && (!body_on_anim_now || body_current != tors_current))
++	if (anim_sync && body_play && !tors_play && tors_on_anim_now && (!body_on_anim_now || body_current != tors_current))
+ 	{
+ 		body_match_tors_frame = true;
+ 		anim_current = tors_current;
+@@ -8670,7 +8645,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 	if (!anim_restart)
+ 	{
+ 		tors_play &= !(tors_on_anim_now && PM_AnimSpeedUnchanged(tors_speed, animSpeed) && !tors_match_body_frame);
+-		body_play &= !(body_on_anim_now && PM_AnimSpeedUnchanged(body_speed, legs_speed) && !body_match_tors_frame);
++		body_play &= !(body_on_anim_now && PM_AnimSpeedUnchanged(body_speed, animSpeed) && !body_match_tors_frame);
+ 	}
+ 
+ #ifndef FINAL_BUILD
+@@ -8797,43 +8772,13 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 		pm_setAnimStartQ = -1.0f;
+ 	}
+ 
+-	float legs_first = -1.0f;
+ 	if (body_play && !body_on_anim_now && !body_match_tors_frame && !jet_blend_running && animSpeed > 0.0f)
+ 	{// weight mode: out of a strike or a stance the walk or run starts in the step his feet stand in, the arms with it (md_loco.cpp)
+-		const float at = MD_Loco_FirstStep(gent, body_anim, legs_as);
+-		if (at >= 0.0f && legs_start + at < legs_end)
+-		{
+-			if (legs_other)
+-			{
+-				legs_first = legs_start + at;
+-				float q = at / static_cast<float>(legs_end - legs_start) - legs_phase;
+-				q -= floorf(q);
+-				anim_current = anim_start + q * static_cast<float>(anim_end - anim_start - 1);
+-			}
+-			else
+-			{
+-				anim_current = anim_start + at;
+-			}
+-		}
+-	}
+-
+-	if (legs_other && legs_first < 0.0f && body_play && !body_on_anim_now && !jet_blend_running)
+-	{// out of another walk or run: the arms begin in the step the legs will begin in (below)
+-		float q = 0.0f;
+-		if (body_animating && body_anim >= 0 && body_anim < MAX_ANIMATIONS && (PM_WalkingAnim(body_anim) || PM_RunningAnim(body_anim)) && body_end - body_start > 1)
++		const float at = MD_Loco_FirstStep(gent, body_anim, anim);
++		if (at >= 0.0f && anim_start + at < anim_end)
+ 		{
+-			q = (body_current - static_cast<float>(body_start)) / static_cast<float>(body_end - body_start);
+-			const int old_step = PM_RightFootStepFrame(gent, body_start, body_end, cur_anim.glaIndex);
+-			const int new_step = PM_RightFootStepFrame(gent, legs_start, legs_end, cur_anim.glaIndex);
+-			if (g_gaitFootMatch && g_gaitFootMatch->integer && old_step >= 0 && new_step >= 0)
+-			{
+-				q = (body_current - static_cast<float>(old_step)) / static_cast<float>(body_end - body_start)
+-					+ static_cast<float>(new_step - legs_start) / static_cast<float>(legs_end - legs_start);
+-			}
++			anim_current = anim_start + at;
+ 		}
+-		q -= legs_phase;
+-		q -= floorf(q);
+-		anim_current = anim_start + q * static_cast<float>(anim_end - anim_start - 1);
+ 	}
+ 
+ 	// PLAY ON THE TORSO
+@@ -8912,16 +8857,6 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 	//========================
+ 	if (body_play)
+ 	{
+-		const int anim_start = legs_start, anim_end = legs_end; // (the walk the legs take, MD_Loco_LegsAs)
+-		float animSpeed = legs_speed;
+-		if (legs_first >= 0.0f)
+-		{
+-			anim_current = legs_first;
+-		}
+-		else if (legs_other && !body_on_anim_now)
+-		{
+-			anim_current = static_cast<float>(legs_start);
+-		}
+ 		*legs_anim = anim;
+ 
+ 		if (body_on_anim_now && !anim_restart && !body_match_tors_frame)
+@@ -8936,7 +8871,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 		// started on its first frame, so when walk and run swapped every few frames (holding walk on a controller)
+ 		// the legs restarted over and over and stood frozen while the character moved: C-3PO from the character menu.
+ 		else if (!anim_restart && !body_match_tors_frame && body_animating && anim_foot_move && cur_anim.loopFrames != -1
+-			&& (body_anim != anim || body_start != legs_start) && (PM_WalkingAnim(body_anim) || PM_RunningAnim(body_anim))
++			&& body_anim != anim && (PM_WalkingAnim(body_anim) || PM_RunningAnim(body_anim))
+ 			&& body_end - body_start > 1 && anim_end - anim_start > 1)
+ 		{
+ 			float cycle = (body_current - static_cast<float>(body_start)) / static_cast<float>(body_end - body_start);
+diff --git a/shared/game/wp_saber.c b/shared/game/wp_saber.c
+index 1d7be37..57ed060 100644
+--- a/shared/game/wp_saber.c
++++ b/shared/game/wp_saber.c
+@@ -523,6 +523,50 @@ stringID_table_t SaberStyleTable[] =
+ // Extra offset of a saber holstered on a hip, at the side or (a gun has that hip) the front (WP_SaberHolsterAvoidGuns)
+ static vec3_t saberHolsterHipExtra = { 0.0f, 0.0f, 0.0f };
+ 
++// 2 Jan 2027 (Movie Duels weight mode): a hilt on the belt is fixed to the man.  It hung on a tag of his model, and what hangs on
++// those swings behind him and is pushed about by his legs (r_holsterPhysics of the renderers); the same place, taken from the
++// bone that carries it, stands still.  md_holsterSwing 1: it swings as before.  m: the turn and the offset of the hilt on the tag
++extern void MD_Belt_Clear(gentity_t* ent, int hilt, const char* bone, mdxaBone_t* r);
++static qboolean G_HolsterFixed(gentity_t* ent, const int hilt, const int bolt_num, const mdxaBone_t& m)
++{
++	static cvar_t* swing = nullptr;
++	if (!swing) swing = gi.cvar("md_holsterSwing", "0", CVAR_ARCHIVE);
++	if (swing->integer) return qfalse;
++	const int pelvis = gi.G2API_AddBolt(&ent->ghoul2[ent->playerModel], "pelvis"), chest = gi.G2API_AddBolt(&ent->ghoul2[ent->playerModel], "thoracic");
++	if (pelvis < 0 || chest < 0) return qfalse;
++	// the place as it is when he stands: the tag goes a little with the leg (a second body nobody sees)
++	CGhoul2Info_v body; gi.G2API_CopyGhoul2Instance(ent->ghoul2, body, ent->playerModel);
++	int at = -1; for (int i = 0; i < body.size() && at < 0; i++) if (body[i].mModelindex != -1) at = i;
++	if (at < 0) return qfalse;
++	body[at].mBlist.clear();
++	const int set = ent->client->clientInfo.animFileIndex;
++	if (ValidAnimFileIndex(set) && level.knownAnimFileSets[set].animations[BOTH_STAND1].numFrames > 0)
++	{
++		const animation_t& stand = level.knownAnimFileSets[set].animations[BOTH_STAND1]; const float f = stand.firstFrame;
++		gi.G2API_SetAnimIndex(&body[at], G_AnimGLAOffset(set, stand.glaIndex) + CS_GlaOffset(ent));
++		gi.G2API_SetBoneAnim(&body[at], "model_root", stand.firstFrame, stand.firstFrame + 1, BONE_ANIM_OVERRIDE_FREEZE, 1.0f, level.time, f, 0);
++	}
++	mdxaBone_t t, a, b; const vec3_t none = { 0, 0, 0 }; vec3_t one = { 1, 1, 1 };
++	const bool ok = gi.G2API_GetBoltMatrix(body, at, bolt_num, &t, none, none, level.time, nullptr, one)
++		&& gi.G2API_GetBoltMatrix(body, at, pelvis, &a, none, none, level.time, nullptr, one)
++		&& gi.G2API_GetBoltMatrix(body, at, chest, &b, none, none, level.time, nullptr, one);
++	gi.G2API_CleanGhoul2Models(body);
++	if (!ok) return qfalse;
++	const auto far_off = [&t](const mdxaBone_t& q) { float d = 0; for (int i = 0; i < 3; i++) d += (t.matrix[i][3] - q.matrix[i][3]) * (t.matrix[i][3] - q.matrix[i][3]); return d; };
++	const bool low = far_off(a) <= far_off(b); const mdxaBone_t& on = low ? a : b;
++	mdxaBone_t r{};                                                      // on^-1 * t * m
++	for (int i = 0; i < 3; i++) for (int j = 0; j < 4; j++)
++	{
++		float tm[3]; for (int k = 0; k < 3; k++) tm[k] = t.matrix[k][0] * m.matrix[0][j] + t.matrix[k][1] * m.matrix[1][j] + t.matrix[k][2] * m.matrix[2][j] + (j == 3 ? t.matrix[k][3] - on.matrix[k][3] : 0);
++		r.matrix[i][j] = on.matrix[0][i] * tm[0] + on.matrix[1][i] * tm[1] + on.matrix[2][i] * tm[2];
++	}
++	for (int i = 0; i < 3; i++) for (int j = 0; j < 4; j++) if (r.matrix[i][j] != r.matrix[i][j] || fabsf(r.matrix[i][j]) > 200) return qfalse;
++	MD_Belt_Clear(ent, hilt, low ? "pelvis" : "thoracic", &r);              // md_belt.cpp: beside him, not in him
++	gi.G2API_AttachG2Model(&ent->ghoul2[hilt], &ent->ghoul2[ent->playerModel], low ? pelvis : chest, ent->playerModel);
++	gi.G2API_SetBoneAnglesMatrix(&ent->ghoul2[hilt], "ModView internal default", r, BONE_ANGLES_PREMULT, nullptr, 0, 0);
++	return qtrue;
++}
++
+ static void G_CreateG2HolsteredWeaponModel(gentity_t* ent, const char* ps_weapon_model, const int bolt_num,
+ 	const int weapon_num, vec3_t angles, vec3_t offset)
+ {
+@@ -617,6 +661,23 @@ static void G_CreateG2HolsteredWeaponModel(gentity_t* ent, const char* ps_weapon
+ 				gi.G2API_SetBoneAnglesMatrix(&ent->ghoul2[ent->holsterModel[weapon_num]], "ModView internal default",
+ 					bolt_matrix2, BONE_ANGLES_PREMULT, nullptr, 0, 0);
+ 			}
++			if (holsterorigin != -1)
++			{
++				G_HolsterFixed(ent, ent->holsterModel[weapon_num], bolt_num, bolt_matrix2);
++			}
++			else if (ent->client->ps.saber[0].type != SABER_DAGGER)
++			{// (the same turn as above)
++				const vec3_t g2_angles = { angles[PITCH], angles[ROLL], angles[YAW] };
++				vec3_t axis[3] = {};
++				AnglesToAxis(g2_angles, axis);
++				mdxaBone_t matrix{};
++				for (int i = 0; i < 3; i++)
++				{
++					for (int k = 0; k < 3; k++) matrix.matrix[i][k] = axis[k][i];
++					matrix.matrix[i][3] = saberHolsterHipExtra[i];
++				}
++				G_HolsterFixed(ent, ent->holsterModel[weapon_num], bolt_num, matrix);
++			}
+ 			// set up a bolt on the end so we can get where the sabre muzzle is - we can assume this is always bolt 0
+ 			gi.G2API_AddBolt(&ent->ghoul2[ent->holsterModel[weapon_num]], "*flash");
+ 		}

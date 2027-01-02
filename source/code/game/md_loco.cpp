@@ -65,7 +65,7 @@ namespace
 	bool tried = false;
 
 	struct Other;
-	enum State { NONE, S_RUN, S_START, S_STOP, S_PIVOT, S_AIR, S_LAND, S_CROUCH, S_TURN, S_GO, S_REV, S_ROLL };   // S_GO: first steps to the side or back, S_REV: from one side to the other, S_ROLL: a roll, asked for or out of a deep fall
+	enum State { NONE, S_RUN, S_START, S_STOP, S_PIVOT, S_AIR, S_LAND, S_CROUCH, S_TURN, S_GO, S_REV, S_ROLL, S_WEND };   // S_WEND: the end of a walk, in the walk's own animation.  S_GO: first steps to the side or back, S_REV: from one side to the other, S_ROLL: a roll, asked for or out of a deep fall
 	struct Loco
 	{
 		const gentity_t* who = nullptr;
@@ -78,6 +78,7 @@ namespace
 		int blend[2] = {};                                               // until then Ghoul2 blends, the anim is not set again
 		int shown[2] = { -1, -1 };
 		int back_until[2] = {}, back_anim[2] = { -1, -1 };               // the game's animation fades in until then: set a second time it would jump there at once
+		int walk = -1; float walk_to = 0, walk_all = 1, walk_at = 0, walk_own = 0;   // S_WEND: the walk, how many frames are left and were in all, where it is, what its steps are made for
 		float yaw = 0;                                                   // heading of a stop or of the run after a turn
 		float v0 = 0;
 		float turn_from = 0, turn_total = 0, turn_base = 0;
@@ -94,12 +95,12 @@ namespace
 		int lunge_at = 0, move = -1, blocked = 0; float lunge_t = 0, lunge_len = 0, lunge_x = 0, lunge_y = 0;
 		bool air = false; int jump = -1;
 		// what the last look at the character said
-		float wish = 0; int wish_at = 0, legs_for = -1, legs_as = -1;       // how fast he wants to go; a walk, and the one his legs take in its place
+		float wish = 0; int wish_at = 0;                                 // how fast he wants to go
 		int set_model = -2, set_anims = -2; bool set_armed = false; int set_weapon = -1; const char* set_type = nullptr; const Set* found = nullptr;
 	};
 	Loco st_[MAX_GENTITIES];
 
-	cvar_t *c_stop, *c_moves, *c_debug, *c_film, *c_runs, *c_off, *c_pace, *c_step;
+	cvar_t *c_stop, *c_moves, *c_debug, *c_film, *c_runs, *c_off, *c_pace, *c_step, *c_dennis;
 	void Cvars()
 	{
 		if (c_stop) return;
@@ -110,10 +111,17 @@ namespace
 		c_pace = gi.cvar("md_weightPace", "1", CVAR_ARCHIVE);             // steps as fast as he goes: 0 no, 1 walks, side and back steps, 2 runs as well
 		c_step = gi.cvar("md_weightStep", "1", CVAR_ARCHIVE);             // how long the step into a strike and out of a parry is (0 none)
 		c_off = gi.cvar("md_weightOff", "", CVAR_ARCHIVE);               // moves the game does itself: start stop pivot side back turn jump high roll crouch walk swing defense hop land
+		c_dennis = gi.cvar("md_weightDennis", "1", CVAR_ARCHIVE);         // 1: walks and jumps are Dennis's animations as he made them, nothing is changed on them
 		c_film = gi.cvar("rmd_film", "0", 0);
 	}
 
-	bool Off(const char* move) { return c_off && c_off->string[0] && Q_stristr(c_off->string, move); }
+	bool Dennis() { return !c_dennis || c_dennis->integer != 0; }
+	bool own_gait_ = false;                                              // the one who is looked at now has steps of his own (Grievous, md_feet.cpp): no clips for his starts and stops
+	bool Off(const char* move)
+	{
+		if (own_gait_) for (const char* q : { "start", "stop", "pivot", "side", "back", "walk", "turn" }) if (!strcmp(move, q)) return true;
+		return c_off && c_off->string[0] && Q_stristr(c_off->string, move);
+	}
 
 	bool ReadGait(const std::vector<char>& d, size_t& o, std::vector<Gait>& into)
 	{
@@ -213,7 +221,15 @@ namespace
 	{
 		const float s = e->s.modelScale[2], own = e->s.number >= 0 && e->s.number < MAX_GENTITIES && st_[e->s.number].found ? st_[e->s.number].size : 1.0f;
 		return (s > 0.05f ? s : 1.0f) * own;
+	}	// one of Dennis's walks: forward, back, and to the side at a walk
+	bool Walks(const gentity_t* e, const int anim)
+	{
+		const char* w = anim >= 0 && anim < MAX_ANIMATIONS ? animTable[anim].name : nullptr; if (!w) return false;
+		if (!strncmp(w, "BOTH_WALK", 9)) return !strstr(w, "WALL");
+		if (strncmp(w, "BOTH_STRAFE_", 12) || !e || !e->client) return false;
+		const float* u = e->client->ps.velocity; return sqrtf(u[0] * u[0] + u[1] * u[1]) < 150.0f * Scale(e);
 	}
+
 	bool Has(const char* s, const char* w) { return s && Q_stristr(s, w); }
 
 	// how many frames the skeleton file of a model holds
@@ -461,9 +477,7 @@ namespace
 		const playerState_t& ps = e->client->ps;
 		const int set = e->client->clientInfo.animFileIndex, anim = part ? ps.torsoAnim : ps.legsAnim;
 		if (!ValidAnimFileIndex(set) || anim < 0 || anim >= MAX_ANIMATIONS) return;
-		float phase = 0; int as = anim;                                  // the walk his legs take in place of this one
-		if (Kind(anim) & A_WALK && (!part || ps.legsAnim == anim)) { const State was = s.state; s.state = NONE; as = MD_Loco_LegsAs(e, anim, &phase); s.state = was; }
-		const animation_t &own = level.knownAnimFileSets[set].animations[anim], &walk = level.knownAnimFileSets[set].animations[as], &a = part ? own : walk;
+		const animation_t& a = level.knownAnimFileSets[set].animations[anim];
 		if (a.numFrames <= 0 || !a.frameLerp) return;
 		CGhoul2Info* g = &e->ghoul2[e->playerModel];
 		const int now = Now(), timer = part ? ps.torsoAnimTimer : ps.legsAnimTimer;
@@ -481,9 +495,8 @@ namespace
 			const float need = blend / 50.0f * speed + 1.5f; if (speed > 0 && blend > 0 && to - 1 - at < need) { at = to - 1 - need; if (at < from) { at = static_cast<float>(from); speed *= ((to - 1 - from - .5f) / need > .02f ? (to - 1 - from - .5f) / need : .02f); } }
 		}
 		else if (instep && (!part || ps.torsoAnim == ps.legsAnim || Kind(anim) & A_GAIT)) {
-			int k = InStep(s, as == anim ? a : walk);
-			if (as != anim && walk.frameLerp) { speed = MD_Loco_Pace(e, as, 50.0f / abs(walk.frameLerp)) * (part ? a.numFrames / static_cast<float>(walk.numFrames) : 1.0f); if (k >= 0 && part) { float q = k / static_cast<float>(walk.numFrames) - phase; q -= floorf(q); k = static_cast<int>(q * (a.numFrames - 1)); } }
-			if (k >= 0) at = static_cast<float>(from + k); if (k >= 0 && !part && c_debug->integer) gi.Printf("weight %d %d: into %s at %d\n", now, e->s.number, animTable[as].name, k);
+			const int k = InStep(s, a);
+			if (k >= 0) at = static_cast<float>(from + k); if (k >= 0 && !part && c_debug->integer) gi.Printf("weight %d %d: into %s at %d\n", now, e->s.number, animTable[anim].name, k);
 		}
 		const int flags = (a.loopFrames != -1 ? BONE_ANIM_OVERRIDE_LOOP : BONE_ANIM_OVERRIDE_FREEZE) | (blend > 0 ? BONE_ANIM_BLEND : 0);
 		gi.G2API_SetAnimIndex(g, G_AnimGLAOffset(set, a.glaIndex) + CS_GlaOffset(e));
@@ -611,6 +624,36 @@ namespace
 	}
 
 	// the nearest man in front of him
+	/* The end of a walk (2 January 2027: "walk stop should transition into whatever walk animation is being used", "hands down should be hands down
+		before resuming into the stance").  No clip: the walk he is in goes on, slower and slower, to the next moment his feet pass each other,
+		and from there he stands.  So every character ends his walk in his own walk, with his arms where they were. */
+	bool WalkEnds(gentity_t* e, Loco& s)
+	{
+		const playerState_t& ps = e->client->ps; const Gait* g = GaitOf(e, ps.legsAnim); if (!g || g->n < 8) return false;
+		float cur = 0, sp = 0; int a = 0, b = 0, fl = 0;
+		if (!gi.G2API_GetBoneAnimIndex(&e->ghoul2[e->playerModel], e->rootBone, Now(), &cur, &a, &b, &fl, &sp, nullptr) || b - a < 8 || sp <= 0) return false;
+		const animation_t& an = level.knownAnimFileSets[e->client->clientInfo.animFileIndex].animations[ps.legsAnim];
+		if (a != an.firstFrame + CS_GlaOffset(e) && a != an.firstFrame) return false;
+		const int n = an.numFrames; const float at = cur - a; if (n > g->n) return false;
+		auto apart = [&](const int i) { const short* f = &gaitfeet[g->at + (i % n + n) % n * 6]; return static_cast<float>(f[0] - f[3]); };   // left before right
+		const float fps = sp * 20.0f; int best = -1; const int from = static_cast<int>(at) + static_cast<int>(ceilf(.13f * fps));
+		for (int i = from; i < from + n; i++) if (apart(i) * apart(i + 1) <= 0) { best = i + 1; break; }
+		if (best < 0) return false;
+		s.walk = ps.legsAnim; s.walk_at = at; s.walk_all = s.walk_to = best - at; s.walk_own = Natural(e, ps.legsAnim); s.rate = 1; s.clip = -1; s.state = S_WEND;
+		s.own[0] = true; s.own[1] = ps.torsoAnim == ps.legsAnim; s.shown[0] = s.shown[1] = -1; s.blend[0] = s.blend[1] = 0; return true;
+	}
+	void LetWalk(Loco& s) { s.state = NONE; s.own[0] = s.own[1] = false; s.shown[0] = s.shown[1] = -1; }
+	void WalkOn(gentity_t* e, Loco& s, const float step)
+	{
+		const int set = e->client->clientInfo.animFileIndex; const animation_t& a = level.knownAnimFileSets[set].animations[s.walk];
+		const float speed = 50.0f / abs(a.frameLerp), u = 1 - s.walk_to / s.walk_all; s.rate = 1 - .42f * u;
+		const float f = step * speed * 20.0f * s.rate; s.walk_at += f; s.walk_to -= f; if (s.walk_at >= a.numFrames) s.walk_at -= a.numFrames;
+		CGhoul2Info* g = &e->ghoul2[e->playerModel]; const int first = a.firstFrame, last = first + a.numFrames, now = Now(); const float at = first + s.walk_at;
+		gi.G2API_SetAnimIndex(g, G_AnimGLAOffset(set, a.glaIndex) + CS_GlaOffset(e));
+		gi.G2API_SetBoneAnimIndex(g, e->rootBone, first, last, BONE_ANIM_OVERRIDE_LOOP, speed * s.rate, now, at, 0);
+		if (s.own[1]) { gi.G2API_SetBoneAnimIndex(g, e->lowerLumbarBone, first, last, BONE_ANIM_OVERRIDE_LOOP, speed * s.rate, now, at, 0); if (e->motionBone != -1) gi.G2API_SetBoneAnimIndex(g, e->motionBone, first, last, BONE_ANIM_OVERRIDE_LOOP, speed * s.rate, now, at, 0); }
+	}
+
 	const gentity_t* Opponent(const gentity_t* e)
 	{
 		auto fits = [&](const gentity_t* o) { return o && o != e && o->inuse && o->client && o->health > 0 && fabsf(o->currentOrigin[2] - e->currentOrigin[2]) < 50; };
@@ -717,6 +760,14 @@ float MD_Loco_Lag(const int n)
 	const playerState_t& ps = g_entities[n].client->ps; const float sc = Scale(&g_entities[n]), v = sqrtf(ps.velocity[0] * ps.velocity[0] + ps.velocity[1] * ps.velocity[1]);
 	const float d = v - SpeedAt(s.set->c[s.clip], s.f) * sc * s.rate; return v < 50 * sc || d < 0 ? 0 : d;
 }
+bool MD_Loco_DennisOn() { Cvars(); return Dennis(); }
+bool MD_Loco_Dennis(const int n, const int anim)
+{// one of Dennis's walks or jumps has him: nobody changes anything on it (md_feet.cpp)
+	if (!Dennis()) return false;
+	if (n >= 0 && n < MAX_GENTITIES && st_[n].state == S_WEND) return true;
+	if (n >= 0 && n < MAX_GENTITIES && st_[n].state != NONE && st_[n].own[0] || anim < 0 || anim >= MAX_ANIMATIONS || !animTable[anim].name) return false;
+	return n >= 0 && n < MAX_GENTITIES && Walks(&g_entities[n], anim) || Kind(anim) & (A_AIR | A_LAND | A_HIGH);
+}
 bool MD_Loco_OwnsLegs(const int n) { return n >= 0 && n < MAX_GENTITIES && st_[n].state != NONE && st_[n].own[0]; }
 
 // ---------------------------------------------------------------------------
@@ -726,7 +777,7 @@ bool MD_Loco_Ground()
 {
 	ours_ = false;
 	gentity_t* e = pm ? pm->gent : nullptr;
-	Cvars(); Load();
+	Cvars(); Load(); own_gait_ = MD_Feet_Grievous(e);
 	if (!Able(e) || !pml.walking || pm->waterlevel > 0) return false;
 	const playerState_t& ps = *pm->ps;
 	const bool rolls = Of(e) && Of(e)->state == S_ROLL && Of(e)->own[0] && c_moves->integer;       // a roll goes as far as its clip
@@ -759,7 +810,7 @@ bool MD_Loco_Ground()
 
 void MD_Loco_Move(const float* wishdir, float wish)
 {
-	gentity_t* e = pm->gent; Loco& s = *Of(e); playerState_t& ps = *pm->ps;
+	gentity_t* e = pm->gent; Loco& s = *Of(e); playerState_t& ps = *pm->ps; own_gait_ = MD_Feet_Grievous(e);
 	const Set* set = FindSet(e, s);
 	if (!set) return;
 	s.wish = wish; s.wish_at = level.time;
@@ -772,10 +823,9 @@ void MD_Loco_Move(const float* wishdir, float wish)
 		const float most = SpeedAt(set->c[FAST], 0) * sc * set->cap;
 		if (wish > most) wish = most;
 	}
-	if (moves && !Off("walk") && !strstr(animTable[ps.legsAnim].name, "RUN") && !strstr(animTable[ps.legsAnim].name, "SPRINT") && !strstr(animTable[ps.legsAnim].name, "LAND") && Kind(ps.legsAnim) & A_GAIT)
+	if (moves && !Dennis() && !Off("walk") && !strstr(animTable[ps.legsAnim].name, "RUN") && !strstr(animTable[ps.legsAnim].name, "SPRINT") && !strstr(animTable[ps.legsAnim].name, "LAND") && Kind(ps.legsAnim) & A_GAIT)
 	{// no walk is faster than its steps
-		float phase; const State was = s.state; s.state = NONE; const int as = MD_Loco_LegsAs(e, ps.legsAnim, &phase); s.state = was; float own = Natural(e, as) * sc;
-		if (as != ps.legsAnim && was == S_START && s.clip >= 0) { const float first = SpeedAt(set->c[s.clip], s.f) * sc, before = Natural(e, ps.legsAnim) * sc; own = first > own ? own : first > before ? first : before; }   // his first steps: as fast as those go
+		const float own = Natural(e, ps.legsAnim) * sc;
 		if (own > 15 && wish > own * 1.5f) wish = own * 1.5f;
 	}
 	if (moves && s.brake_at && Now() >= s.brake_at && Now() - s.brake_at < s.brake_t) wish *= .4f;
@@ -801,6 +851,17 @@ void MD_Loco_Move(const float* wishdir, float wish)
 	if (moves && s.state == S_REV && (wish < 1.0f || fabsf(-wx * fy + wy * fx) < .6f || (-wx * fy + wy * fx > 0) != (s.clip == SREV_L))) { s.state = S_RUN; s.clip = -1; }
 	if (moves && s.state == S_STOP && wish > 1.0f) { s.state = S_RUN; s.clip = -1; s.quiet = Now() + 120; }                     // a key: he runs on at once
 	if (moves && s.state == S_PIVOT && (wish < 1.0f || wx * cosf(DEG2RAD(s.yaw)) + wy * sinf(DEG2RAD(s.yaw)) < .5f)) { s.state = S_RUN; s.clip = -1; }
+	if (moves && s.state == S_WEND)
+	{
+		if (wish > 1.0f) LetWalk(s);                                       // the key again: the same walk goes on where it is
+		else
+		{// he goes as far as these last steps carry him, and comes to rest with them
+			const float u = s.walk_all > 1 ? 1 - s.walk_to / s.walk_all : 1, h = atan2f(vy, vx), soft = 1.0f - expf(-dt / .09f);
+			const float k = s.walk_own * s.rate * sc * (u < .55f ? 1.0f : 1 - (u - .55f) / .45f * .75f), go = v < 1 ? 0 : k;
+			ps.velocity[0] = vx + (cosf(h) * go - vx) * soft; ps.velocity[1] = vy + (sinf(h) * go - vy) * soft;
+			return;
+		}
+	}
 	if (moves && s.state == S_ROLL && s.own[0])
 	{// the dive keeps his speed, and when the feet are under him again the clip says how fast they go
 		const Clip& c = set->c[C_ROLL]; const float h = DEG2RAD(s.tumble ? s.yaw : face), f = SpeedAt(c, s.f) * s.rate * sc;
@@ -830,7 +891,7 @@ void MD_Loco_Move(const float* wishdir, float wish)
 		else if (lk & A_SIDE && fabsf(lat) > .7f) way = lat > 0 ? 1 : 2;
 		else if (lk & A_BACK && fwd < -.6f) way = 3;
 	}
-	if (moves && wish < 1.0f && way >= 0 && v > (way ? 45.0f : 80.0f) * sc && Now() >= s.quiet && s.state != S_STOP && s.state != S_TURN && s.state != S_CROUCH && s.state != S_AIR
+	if (moves && wish < 1.0f && way >= 0 && v > (Dennis() && Walks(e, ps.legsAnim) ? 28.0f : way ? 45.0f : 80.0f) * sc && Now() >= s.quiet && s.state != S_STOP && s.state != S_WEND && s.state != S_TURN && s.state != S_CROUCH && s.state != S_AIR
 		&& Calm(s, Kind(ps.torsoAnim)) && !Off("stop") && !(way == 3 && Off("back")) && !((way == 1 || way == 2) && Off("side")))
 	{
 		bool may = true;
@@ -840,6 +901,12 @@ void MD_Loco_Move(const float* wishdir, float wish)
 			if (e->enemy && e->enemy->client && DistanceSquared(e->enemy->currentOrigin, e->currentOrigin) < 220.0f * 220.0f) may = false;
 		}
 		const float dir[3] = { vx / v, vy / v, 0 }; const float yaw = AngleNormalize180(RAD2DEG(atan2f(vy, vx)) - (way == 1 ? 90.0f : way == 2 ? -90.0f : way == 3 ? 180.0f : 0.0f));
+		if (Dennis() && Walks(e, ps.legsAnim))
+		{
+			if (!may || !WalkEnds(e, s)) s.quiet = Now() + 150;
+			else if (c_debug->integer) gi.Printf("weight %d %d: %s comes to its end, %.0f frames\n", Now(), e->s.number, animTable[s.walk].name, s.walk_to);
+			may = false; if (s.state == S_WEND) { s.yaw = yaw; s.v0 = v; }
+		}
 		const bool walk = (Kind(ps.legsAnim) & A_WALK) != 0 && !(Kind(ps.legsAnim) & A_RUN) && v < 145.0f * sc;
 		const int from = way == 1 ? SSTOP_LA : way == 2 ? SSTOP_RA : way == 3 ? BSTOP_A : walk ? WSTOP_A : Full() ? STOP_A : HARD_A;
 		float best = 1e9f, rate = 1; int clip = from, at = 0;
@@ -869,7 +936,7 @@ void MD_Loco_Move(const float* wishdir, float wish)
 			}
 			else { s.quiet = Now() + 300; if (c_debug->integer) gi.Printf("weight %d %d: no floor for a stop of %.0f\n", Now(), e->s.number, len); }
 		}
-		else s.quiet = Now() + 150;
+		else if (s.state != S_WEND) s.quiet = Now() + 150;
 	}
 	if (wish > 50.0f && v > 100.0f * sc && (vx * wx + vy * wy) / v > .9f) { s.past = Now(); s.past_v = v; s.past_yaw = RAD2DEG(atan2f(vy, vx)); }
 	if (moves && wish > 100.0f && v > 60.0f * sc && Now() - s.past < 320 && s.past <= Now() && s.past_v > 110.0f * sc && s.state != S_PIVOT && s.state != S_AIR && s.feet
@@ -927,8 +994,8 @@ void MD_Loco_Move(const float* wishdir, float wish)
 
 	// ---- momentum: speeding up, turning and slowing down take time, more for a heavy man
 	const bool fight = e->enemy && e->NPC;
-	const bool slowly = moves && !Off("walk") && lk & A_WALK && !fight;
-	const float up = (fight ? 1400.0f : slowly ? 420.0f : 900.0f) / heavy, side = 1700.0f / sqrtf(heavy), down = (moves && s.state == S_LAND ? 350.0f : 1150.0f) / heavy;
+	const bool slowly = moves && !Dennis() && !Off("walk") && lk & A_WALK && !fight;
+	const float up = (fight ? 1400.0f : slowly ? 420.0f : 900.0f) / heavy, side = 1700.0f / sqrtf(heavy), down = (moves && s.state == S_LAND ? 350.0f : own_gait_ && moves ? 620.0f : 1150.0f) / heavy;
 	const float tx = wx * wish, ty = wy * wish;
 	float dx = tx - vx, dy = ty - vy;
 	if (v < 1.0f) { const float d = sqrtf(dx * dx + dy * dy), k = d > up * dt ? up * dt / d : 1.0f; vx += dx * k; vy += dy * k; }
@@ -978,7 +1045,7 @@ void MD_Loco_Update(gentity_t* e)
 {
 	Loco* p = Of(e);
 	if (!p || !e->client) return;
-	Loco& s = *p;
+	Loco& s = *p; own_gait_ = MD_Feet_Grievous(e);
 	Cvars(); Load();
 	if (s.who != e || s.time > level.time || level.time - s.time > 1000)
 	{
@@ -991,14 +1058,14 @@ void MD_Loco_Update(gentity_t* e)
 	const int legs = Kind(ps.legsAnim), torso = Kind(ps.torsoAnim), now = Now();
 	const float sc = Scale(e), v = sqrtf(ps.velocity[0] * ps.velocity[0] + ps.velocity[1] * ps.velocity[1]);
 	const bool ground = ps.groundEntityNum != ENTITYNUM_NONE;
-	if (s.state != NONE && s.set != s.found)
+	if (s.state != NONE && s.set != s.found && (legs || s.state == S_TURN))   // (not when another move takes the legs now: what is seen of the clip is the old one)
 	{// blade on or off: the same clip in the other arms
 		s.set = s.found; s.shown[0] = s.shown[1] = -1;
 		const Clip& c = s.set->c[s.clip < 0 ? 0 : s.clip]; if (s.f > c.n - 1.01f) s.f = c.n - 1.01f;
 	}
-	s.set = s.found;
 	if (s.state != NONE && !legs && s.state != S_TURN) { s.own[0] = false; End(e, s, 150, "another move"); }
 	if (s.state != NONE && !s.own[0] && s.state != S_TURN) End(e, s, 150, "legs gone");
+	s.set = s.found;
 
 	// ---- strikes and parries
 	{
@@ -1068,7 +1135,7 @@ void MD_Loco_Update(gentity_t* e)
 	const float slow = s.state == S_RUN && s.clip < 0 || s.state == S_START || s.state == S_GO ? 5.0f : 30.0f;                              // a key in the last part of a stop: on at once
 	const bool wants = v > slow * sc && legs & A_RUN;
 	const float look = DEG2RAD(ps.viewangles[YAW]), fwd = v > 1 ? (ps.velocity[0] * cosf(look) + ps.velocity[1] * sinf(look)) / v : 0, lat = v > 1 ? (-ps.velocity[0] * sinf(look) + ps.velocity[1] * cosf(look)) / v : 0;
-	const int aside = v <= slow * sc ? -1 : legs & A_SIDE && fabsf(lat) > .7f ? (lat > 0 ? SGO_L : SGO_R) : legs & A_BACK && fwd < -.6f ? BGO : legs & A_WALK && fwd > .6f && !Off("walk") ? WGO : -1;   // the first steps that fit
+	const int aside = v <= slow * sc || Dennis() && Walks(e, ps.legsAnim) ? -1 : legs & A_SIDE && fabsf(lat) > .7f ? (lat > 0 ? SGO_L : SGO_R) : legs & A_BACK && fwd < -.6f ? BGO : legs & A_WALK && fwd > .6f && !Dennis() && !Off("walk") ? WGO : -1;   // the first steps that fit
 	if (v < (s.state == S_STOP || s.state == S_RUN && s.clip < 0 ? 50.0f : 20.0f) * sc) s.still = now;
 	if (!(legs & A_RUN)) s.run_since = 0; else if (!s.run_since) s.run_since = now;
 	switch (s.state)
@@ -1080,6 +1147,15 @@ void MD_Loco_Update(gentity_t* e)
 		if (s.f >= c.n - 2.5f || s.f > c.m[1] + 19 || s.f > c.m[1] + 6 && !Calm(s, torso)) End(e, s, 320, "stands");
 		break;
 	}
+	case S_WEND:
+		if (!(legs & (A_STAND | A_GAIT)) || !ground) { const bool on = legs != 0; s.state = S_RUN; s.clip = -1; if (on) End(e, s, 150, "no walk"); break; }
+		WalkOn(e, s, step);
+		if (s.walk_to <= .5f)
+		{// the feet are side by side: the one in the air comes down beside the other, the arms take their time
+			if (c_debug->integer) gi.Printf("weight %d %d: the walk is over, %s\n", now, e->s.number, animTable[ps.legsAnim].name);
+			s.state = NONE; s.over_at = now; s.over_t = 300; s.over_end = -1; s.quiet = now + 200; GiveBack(e, s, 0, 300); GiveBack(e, s, 1, 480); s.down = 3;
+		}
+		break;
 	case S_PIVOT:
 		if (s.f >= s.set->c[s.clip].n - 3.5f || s.f > s.set->c[s.clip].n * .55f && SpeedAt(s.set->c[s.clip], s.f) > .85f * SpeedAt(s.set->c[RUN], 0))
 		{
@@ -1165,7 +1241,7 @@ void MD_Loco_Update(gentity_t* e)
 			if (going && (wants || v > 60.0f * sc)) { s.still = 0; End(e, s, 290, "runs out of the roll", true); } else { LookAtFeet(e, s); s.foot_yaw = e->client->renderInfo.legsYaw; s.quiet = v > 130.0f * sc ? 0 : now + 250; End(e, s, 260, "rolled"); }
 		}
 	}
-	else if (!ground && legs & (A_AIR | A_HIGH) && !Off(high ? "high" : "jump"))
+	else if (!Dennis() && !ground && legs & (A_AIR | A_HIGH) && !Off(high ? "high" : "jump"))
 	{
 		if (s.state != S_AIR || high && s.clip != HJUMP)
 		{
@@ -1215,7 +1291,7 @@ void MD_Loco_Update(gentity_t* e)
 		if (!ground) End(e, s, 150, "another jump");
 		else land(s.clip);
 	}
-	else if (now - s.touch_at < 90 && ground && s.state == NONE && legs & (A_LAND | A_HIGH | A_GAIT | A_STAND) && s.touch_z < -310.0f && !Off("land")) { s.touch_at = 0; land(-1); }     // out of a somersault, off a push
+	else if (!Dennis() && now - s.touch_at < 90 && ground && s.state == NONE && legs & (A_LAND | A_HIGH | A_GAIT | A_STAND) && s.touch_z < -310.0f && !Off("land")) { s.touch_at = 0; land(-1); }     // out of a somersault, off a push
 	else if (s.state == S_LAND && !(legs & A_DUCK))
 	{
 		sync(); if (now >= s.blend[0]) Ahead(s, step);
@@ -1364,43 +1440,19 @@ float MD_Loco_FirstStep(gentity_t* e, const int from, const int anim)
 	return static_cast<float>(k);
 }
 
-int MD_Loco_LegsAs(gentity_t* e, const int anim, float* phase)
-{
-	*phase = 0; Cvars(); Load();
-	if (!Able(e) || !c_pace->integer || !c_moves->integer || anim < 0 || anim >= MAX_ANIMATIONS || Off("walk")) return anim;
-	const char* n = animTable[anim].name; if (!n || strncmp(n, "BOTH_WALK1", 10) || n[10] && n[10] != '_' || !(Kind(anim) & A_WALK)) return anim;
-	if (e->client->ps.groundEntityNum == ENTITYNUM_NONE || e->client->ps.pm_flags & PMF_DUCKED) return anim;
-	Loco& s = *Of(e); if (!s.found || s.state != NONE && s.state != S_RUN) return anim;
-	static std::vector<int> as;                                            // BOTH_WALK1_MAUL -> BOTH_WALK2_MAUL
-	if (as.empty()) as.assign(MAX_ANIMATIONS, -2);
-	if (as[anim] == -2)
-	{
-		as[anim] = -1; const std::string w = std::string("BOTH_WALK2") + (n + 10);
-		for (int i = 0; i < MAX_ANIMATIONS; i++) if (animTable[i].name && w == animTable[i].name) as[anim] = i;
-	}
-	if (!ValidAnimFileIndex(e->client->clientInfo.animFileIndex)) return anim;
-	const animation_t* an = level.knownAnimFileSets[e->client->clientInfo.animFileIndex].animations;
-	int to = as[anim]; const Gait* g = to >= 0 && an[to].numFrames > 2 ? GaitOf(e, to) : nullptr;
-	if (!g || an[to].firstFrame == an[anim].firstFrame) { to = BOTH_WALK2; g = an[to].numFrames > 2 ? GaitOf(e, to) : nullptr; }
-	const Gait* g0 = GaitOf(e, anim); if (!g || !g0 || an[to].firstFrame == an[anim].firstFrame || an[to].glaIndex != an[anim].glaIndex) return anim;
-	const float* u = e->client->ps.velocity; float v = sqrtf(u[0] * u[0] + u[1] * u[1]); if (level.time - s.wish_at < 100 && s.wish > v) v = s.wish;
-	const float own = Natural(e, anim) * Scale(e), other = Natural(e, to) * Scale(e); if (own < 5 || other < 5 || v < 5) return anim;
-	const float off = fabsf(logf(v / own)), off2 = fabsf(logf(v / other)); const bool now = s.legs_for == anim && s.legs_as == to;
-	if (v < own * (now ? 1.05f : 1.25f) || off2 > off + (now ? .1f : -.1f)) { s.legs_for = -1; return anim; }
-	if (!now && c_debug->integer) gi.Printf("weight %d: %s at %.0f units a second has steps for %.0f, the legs take %s (%.0f)\n", e->s.number, n, v, own, animTable[to].name, other);
-	s.legs_for = anim; s.legs_as = to;
-	auto ahead = [&](const Gait* q, const int frames) { const short* f = &gaitfeet[q->at]; int b = 0; for (int i = 0; i < frames && i < q->n; i++) if (f[i * 6 + 1] < f[b * 6 + 1]) b = i; return b / static_cast<float>(frames); };   // when his left foot is furthest in front
-	*phase = ahead(g, an[to].numFrames) - ahead(g0, an[anim].numFrames);
-	return to;
-}
-
 float MD_Loco_Pace(gentity_t* e, const int anim, const float speed)
 {
 	Cvars(); Load();
 	if (!e || !e->client || !c_pace->integer || speed <= 0 || in_camera || MD_WeightAmount() <= 0 || e->client->ps.pm_flags & PMF_DUCKED) return speed;
 	if (e->s.number < 0 || e->s.number >= MAX_GENTITIES || !st_[e->s.number].found) return speed;                         // a skeleton we do not know
 	const int k = Kind(anim);
-	if (!(k & A_GAIT) || k & A_RUN && c_pace->integer < 2) return speed;
+	if (k & A_GAIT && MD_Feet_Grievous(e))
+	{// as fast as his steps (md_feet.cpp)
+		const Gait* g = GaitOf(e, anim); if (!g) return speed;
+		int n = 0; for (int i = 0; i < g->n; i++) { const short *a = &gaitfeet[g->at + i * 6], *b = &gaitfeet[g->at + (i + 1) % g->n * 6]; const int q = k & A_SIDE ? 1 : 0; if (a[q] - a[q + 3] <= 0 && b[q] - b[q + 3] > 0) n++; }
+		return MD_Feet_GrievousPace(e, speed, (n ? n : 1) * speed * 20.0f / g->n);
+	}
+	if (!(k & A_GAIT) || k & A_RUN && c_pace->integer < 2 || Dennis() && Walks(e, anim)) return speed;
 	const Gait* g = GaitOf(e, anim); if (!g) return speed;
 	const float own = g->pace * speed * 20.0f * Scale(e);                 // at the speed the game would play it: 1 is 20 frames a second
 	const float* u = e->client->ps.velocity;
@@ -1471,7 +1523,7 @@ static bool BodyYaw(centity_t* cent, float* yaw)
 	{// stands with the blade on and looks behind him: once round on his feet
 		if (!s.found || !s.set || ps.groundEntityNum == ENTITYNUM_NONE || ps.weapon != WP_SABER || !const_cast<playerState_t&>(ps).SaberActive() || level.time - s.time > 300) return false;
 		if (fabsf(ps.velocity[0]) + fabsf(ps.velocity[1]) > (stopped ? 20.0f : 8.0f) || !(Kind(ps.legsAnim) & A_STAND) || !(Kind(ps.torsoAnim) & A_STAND) || ps.pm_flags & PMF_DUCKED) return false;
-		if (!Able(e) || Off("turn")) return false;
+		own_gait_ = MD_Feet_Grievous(e); if (!Able(e) || Off("turn")) return false;
 		float aim = view + (e->NPC ? 0.0f : yawspeed_[n] * .05f);
 		if (e->NPC && n) aim = e->NPC->desiredYaw;
 		const float legs = stopped ? s.yaw : cent->pe.legs.yawAngle, d = AngleSubtract(aim, legs), have = AngleSubtract(view, legs);
